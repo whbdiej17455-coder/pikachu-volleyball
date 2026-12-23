@@ -249,10 +249,23 @@
     rect(ctx, 404, 248, 4, 40, 'rgba(255,255,255,.85)');
   }
 
+  function drawVideoCourt(ctx) {
+    // V3.7: YouTube video plays in an iframe BEHIND the canvas; canvas stays
+    // transparent except a dim layer + court lines so ball/players stay clear.
+    if (ctx.clearRect) ctx.clearRect(0, 0, 432, 304);
+    rect(ctx, 0, 0, 432, 304, 'rgba(10,18,30,.34)');
+    rect(ctx, 0, 248, 432, 56, 'rgba(20,24,28,.42)');
+    rect(ctx, 0, 248, 432, 3, 'rgba(255,255,255,.9)');
+    rect(ctx, 0, 264, 432, 4, 'rgba(244,240,230,.8)');
+    rect(ctx, 24, 248, 4, 40, 'rgba(255,255,255,.9)');
+    rect(ctx, 404, 248, 4, 40, 'rgba(255,255,255,.9)');
+  }
+
   function drawScene(ctx, snap, opts) {
     opts = opts || {};
     const t = opts.tick || 0;
-    if (opts.background === 'factory') drawFactoryBackground(ctx, opts.bgImage);
+    if (opts.background === 'youtube') drawVideoCourt(ctx);
+    else if (opts.background === 'factory') drawFactoryBackground(ctx, opts.bgImage);
     else drawBackground(ctx, t, opts.clouds);
     // shadows (fixed y=273, follow x)
     snap.players.forEach(p => shadow(ctx, p.x, 273, 26));
@@ -307,8 +320,8 @@
       scores: [0, 0], server: 0, phase: 'menu', phaseFrame: 0, winner: -1,
     };
     drawScene(ctx, snap, { tick: opts.tick, clouds: opts.clouds, background: opts.background, bgImage: opts.bgImage });
-    outlined(ctx, '國老大排球', 216, 44, 40, '#ffe45e');
-    outlined(ctx, 'VOLLEYBALL V3.5 · 私人遊玩', 216, 76, 15, '#ffffff');
+    outlined(ctx, '師哥沙灘排球', 216, 44, 40, '#ffe45e');
+    outlined(ctx, 'VOLLEYBALL V3.7 · 私人遊玩', 216, 76, 15, '#ffffff');
     const items = opts.items || ['單人打電腦', '同機雙人', '好友連線', '快速配對', '練習模式', 'AI 對 AI 觀戰', '設定'];
     items.forEach((it, i) => {
       const y = 118 + i * 24;

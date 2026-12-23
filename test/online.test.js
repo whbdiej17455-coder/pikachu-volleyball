@@ -12,7 +12,7 @@ function decorate(m){ if(m.d){ const st=Net.decodeState(m.d); m.snap=Net.renderS
 
 const PORT = 18765;
 const server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-  env: Object.assign({}, process.env, { PORT: String(PORT), RECONNECT_MS: '8000', SITE_PASSWORD: 'test-only-password' }),
+  env: Object.assign({}, process.env, { PORT: String(PORT), RECONNECT_MS: '8000', SITE_PASSWORD: 'test-only-password', QUEUE_TIMEOUT_MS: '3000', READY_TIMEOUT_MS: '2500' }),
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -78,7 +78,10 @@ async function playQuickMatch(a, b) {
   assert(gate3.status === 302 && gate3.headers['set-cookie'], 'correct password accepted');
   AUTH_COOKIE = gate3.headers['set-cookie'][0].split(';')[0];
   const gate4 = await req('GET', '/', null, AUTH_COOKIE);
-  assert(gate4.status === 200 && gate4.body.includes('國老大排球'), 'authed page loads');
+  assert(gate4.status === 200 && gate4.body.includes('師哥沙灘排球'), 'authed page loads');
+  assert(gate4.body.includes('btnReadyBig'), 'ready overlay button present in page');
+  const loginPageRes = await req('GET', '/login');
+  assert(loginPageRes.body.includes('<title>師哥沙灘排球'), 'login page title renamed');
   const wsRefused = await new Promise(res => {
     const w = new WebSocket(`ws://127.0.0.1:${PORT}`);
     w.on('open', () => { w.close(); res(false); });
@@ -144,6 +147,71 @@ async function playQuickMatch(a, b) {
     const { endA } = await playQuickMatch(a, b);
     ok(endA.snap.scores[1] === 1, '快速配對場可打完');
     a.close(); b.close();
+  }
+
+  // V3.6 quick-match ready flow: matched -> one ready (no start) -> both ready (start)
+  {
+    const a = new Client('rqa'), b = new Client('rqb');
+    await a.connect(); await b.connect();
+    a.send({ t: 'quick', name: '甲', settings: { winScore: 1, fps: 30 } });
+    await a.waitFor(m => m.t === 'queued');
+    b.send({ t: 'quick', name: '乙', settings: { winScore: 1, fps: 30 } });
+    const ma = await a.waitFor(m => m.t === 'matched');
+    const mb = await b.waitFor(m => m.t === 'matched');
+    ok(ma.code === mb.code && ma.room.players.every(p => p && !p.ready), '快速配對成功雙方收到 matched＋房間狀態');
+    a.msgs = a.msgs.filter(m => m.t !== 'start');
+    a.send({ t: 'ready', ready: true });
+    const roomB = await b.waitFor(m => m.t === 'room' && m.room.players[0] && m.room.players[0].ready);
+    ok(roomB.room.players[1].ready === false, '一方按準備，對手看得到已準備狀態');
+    await sleep(300);
+    ok(!a.msgs.some(m => m.t === 'start'), '只有一方準備不開局');
+    b.send({ t: 'ready', ready: true });
+    await a.waitFor(m => m.t === 'start'); await b.waitFor(m => m.t === 'start');
+    ok(true, '雙方都按準備才開局');
+    a.close(); b.close(); await sleep(30);
+  }
+
+  // V3.6 opponent leaves lobby -> notified, can re-queue and match again
+  {
+    const a = new Client('lqa'), b = new Client('lqb'), c = new Client('lqc');
+    await a.connect(); await b.connect(); await c.connect();
+    a.send({ t: 'quick', name: '甲', settings: { winScore: 1, fps: 30 } });
+    await a.waitFor(m => m.t === 'queued');
+    b.send({ t: 'quick', name: '乙', settings: { winScore: 1, fps: 30 } });
+    await b.waitFor(m => m.t === 'matched');
+    a.send({ t: 'leave' });
+    await b.waitFor(m => m.t === 'opponentLeftLobby');
+    ok(true, '對手開局前離開，另一方收到 opponentLeftLobby');
+    b.send({ t: 'leave' });
+    b.msgs = b.msgs.filter(m => m.t !== 'matched' && m.t !== 'queued');
+    b.send({ t: 'quick', name: '乙', settings: { winScore: 1, fps: 30 } });
+    await b.waitFor(m => m.t === 'queued');
+    c.send({ t: 'quick', name: '丙', settings: { winScore: 1, fps: 30 } });
+    await b.waitFor(m => m.t === 'matched'); await c.waitFor(m => m.t === 'matched');
+    ok(true, '對手離開後可重新配對成功');
+    a.close(); b.close(); c.close(); await sleep(30);
+  }
+
+  // V3.6 queue timeout + ready timeout
+  {
+    const a = new Client('tqa');
+    await a.connect();
+    a.send({ t: 'quick', name: '甲', settings: { winScore: 1, fps: 30 } });
+    await a.waitFor(m => m.t === 'queued');
+    await a.waitFor(m => m.t === 'queueTimeout', 6000);
+    ok(true, '快速配對逾時收到 queueTimeout');
+    a.close();
+    const x = new Client('tra'), y = new Client('trb');
+    await x.connect(); await y.connect();
+    x.send({ t: 'create', name: '甲', settings: { winScore: 1, fps: 30 } });
+    const jx = await x.waitFor(m => m.t === 'joined');
+    y.send({ t: 'join', code: jx.code, name: '乙' });
+    await y.waitFor(m => m.t === 'joined');
+    x.send({ t: 'ready', ready: true });
+    await x.waitFor(m => m.t === 'readyTimeout', 6000);
+    const roomAfter = await y.waitFor(m => m.t === 'room' && m.room.players.every(p => p && !p.ready));
+    ok(!!roomAfter, '準備逾時收到 readyTimeout 且準備狀態重置');
+    x.close(); y.close(); await sleep(30);
   }
 
   // 10 reconnects preserving state

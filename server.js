@@ -16,6 +16,8 @@ const Net = require('./shared/netcode');
 const PORT = process.env.PORT || 3000;
 const RECONNECT_MS = +(process.env.RECONNECT_MS || 60000);
 const ROOM_IDLE_MS = +(process.env.ROOM_IDLE_MS || 10 * 60 * 1000);
+const QUEUE_TIMEOUT_MS = +(process.env.QUEUE_TIMEOUT_MS || 60000);
+const READY_TIMEOUT_MS = +(process.env.READY_TIMEOUT_MS || 60000);
 const ROOT = __dirname;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
                '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/plain; charset=utf-8',
@@ -62,9 +64,9 @@ function loginPage(error) {
     '<p style="color:#ffb3b3">尚未設定 SITE_PASSWORD：請網站擁有者到 Railway 專案 → Variables 新增 SITE_PASSWORD（自訂密碼）後重新部署。</p>';
   return '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    + '<title>皮卡丘排球（私人遊玩）</title></head>'
+    + '<title>師哥沙灘排球（私人遊玩）</title></head>'
     + '<body style="margin:0;background:#123a5e;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px 14px">'
-    + '<h1 style="font-size:22px">🏐 皮卡丘排球</h1>'
+    + '<h1 style="font-size:22px">🏐 師哥沙灘排球</h1>'
     + '<p>私人遊玩，請輸入密碼</p>' + setup
     + (error ? '<p style="color:#ffb3b3">密碼不正確，請再試一次</p>' : '')
     + '<form method="POST" action="/login">'
@@ -140,7 +142,7 @@ function makeRoom(settings) {
     players: [null, null],      // {ws, name, token, ready, input, powerPulse, online, disconnectedAt}
     spectators: new Set(),
     game: null, timer: null, state: 'lobby', // lobby|playing|ended
-    rematch: [false, false], paused: false,
+    rematch: [false, false], paused: false, readyTimer: null,
   };
   rooms.set(room.code, room);
   return room;
@@ -164,8 +166,25 @@ function broadcast(room, obj) {
   room.spectators.forEach(ws => send(ws, obj));
 }
 function broadcastInfo(room) { broadcast(room, { t: 'room', room: roomInfo(room) }); }
+/* V3.6: once both players are in the lobby, both must press ready within
+   READY_TIMEOUT_MS; on timeout ready flags reset and clients are told so
+   they can re-queue instead of staring at a dead lobby. */
+function armReadyTimer(room) {
+  if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
+  if (room.state !== 'lobby' || !room.players.every(p => p && p.online)) return;
+  room.readyTimer = setTimeout(() => {
+    room.readyTimer = null;
+    if (room.state !== 'lobby') return;
+    room.players.forEach(p => { if (p) p.ready = false; });
+    broadcast(room, { t: 'readyTimeout', timeoutMs: READY_TIMEOUT_MS });
+    broadcastInfo(room);
+    armReadyTimer(room);
+  }, READY_TIMEOUT_MS);
+  if (room.readyTimer.unref) room.readyTimer.unref();
+}
 
 function startGame(room) {
+  if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
   room.game = new Game({ winScore: room.settings.winScore, fps: room.settings.fps,
                          seed: crypto.randomInt(1, 2 ** 31), server: 0 });
   room.state = 'playing'; room.rematch = [false, false]; room.paused = false;
@@ -199,6 +218,7 @@ function startGame(room) {
 }
 function stopRoom(room) {
   if (room.timer) clearInterval(room.timer);
+  if (room.readyTimer) clearTimeout(room.readyTimer);
   rooms.delete(room.code);
 }
 // expiry sweep: idle lobby rooms, rooms whose players all left beyond grace
@@ -235,6 +255,7 @@ function joinRoom(ws, room, name, spectate) {
   room.lastActivity = Date.now();
   send(ws, { t: 'joined', code: room.code, side: slot, token: player.token, room: roomInfo(room) });
   broadcastInfo(room);
+  armReadyTimer(room);
   return true;
 }
 
@@ -270,18 +291,31 @@ wss.on('connection', ws => {
         const other = queue.find(q => q !== ws);
         if (other) {
           queue.splice(queue.indexOf(other), 1);
+          if (other._queueTimer) { clearTimeout(other._queueTimer); other._queueTimer = null; }
+          if (ws._queueTimer) { clearTimeout(ws._queueTimer); ws._queueTimer = null; }
           const r = makeRoom(other._settings || m.settings);
           joinRoom(other, r, other._name, false);
           joinRoom(ws, r, ws._name, false);
-          broadcast(r, { t: 'matched', code: r.code });
+          broadcast(r, { t: 'matched', code: r.code, room: roomInfo(r) });
+          broadcastInfo(r);
         } else {
-          if (!queue.includes(ws)) queue.push(ws);
-          send(ws, { t: 'queued', waiting: queue.length });
+          if (!queue.includes(ws)) {
+            queue.push(ws);
+            if (ws._queueTimer) clearTimeout(ws._queueTimer);
+            ws._queueTimer = setTimeout(() => {
+              const i = queue.indexOf(ws); if (i >= 0) queue.splice(i, 1);
+              ws._queueTimer = null;
+              send(ws, { t: 'queueTimeout', timeoutMs: QUEUE_TIMEOUT_MS });
+            }, QUEUE_TIMEOUT_MS);
+            if (ws._queueTimer.unref) ws._queueTimer.unref();
+          }
+          send(ws, { t: 'queued', waiting: queue.length, timeoutMs: QUEUE_TIMEOUT_MS });
         }
         break;
       }
       case 'cancelQuick': {
         const i = queue.indexOf(ws); if (i >= 0) queue.splice(i, 1);
+        if (ws._queueTimer) { clearTimeout(ws._queueTimer); ws._queueTimer = null; }
         send(ws, { t: 'queueCancelled' });
         break;
       }
@@ -297,6 +331,7 @@ wss.on('connection', ws => {
                    d: r.game ? Net.encodeState(r.game.serialize()) : null, hash: r.game ? r.game.hash() : null });
         broadcast(r, { t: 'opponentBack', side: slot });
         broadcastInfo(r);
+        armReadyTimer(r);
         break;
       }
       case 'ready': {
@@ -351,6 +386,7 @@ wss.on('connection', ws => {
 
 function detach(ws, explicit) {
   const i = queue.indexOf(ws); if (i >= 0) queue.splice(i, 1);
+  if (ws._queueTimer) { clearTimeout(ws._queueTimer); ws._queueTimer = null; }
   const room = ws._room;
   if (!room) return;
   ws._room = null;
@@ -358,7 +394,10 @@ function detach(ws, explicit) {
   const p = room.players[ws._side];
   if (!p || p.ws !== ws) return;   // already replaced by reconnect
   if (explicit && room.state === 'lobby') {
+    const leftSide = ws._side;
     room.players[ws._side] = null;
+    if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
+    room.players.forEach(p => { if (p) send(p.ws, { t: 'opponentLeftLobby', side: leftSide }); });
     broadcastInfo(room);
     if (room.players.every(x => !x)) stopRoom(room);
     return;
@@ -376,5 +415,5 @@ setInterval(() => {
   });
 }, 15000).unref();
 
-server.listen(PORT, () => console.log('pikachu-volleyball-v3.3 listening on ' + PORT));
+server.listen(PORT, () => console.log('shige-beach-volleyball-v3.7 listening on ' + PORT));
 module.exports = { server, rooms };

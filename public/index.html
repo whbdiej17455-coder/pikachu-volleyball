@@ -6,10 +6,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="國老大排球">
+<meta name="apple-mobile-web-app-title" content="師哥沙灘排球">
 <meta name="theme-color" content="#123a5e">
 <link rel="manifest" href="/public/manifest.webmanifest">
-<title>國老大排球 V3.4（私人遊玩）</title>
+<title>師哥沙灘排球 V3.7（私人遊玩）</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;background:#123a5e;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;
@@ -18,7 +18,16 @@
   h1{font-size:20px;margin:6px 0;text-align:center}
   .sub{text-align:center;opacity:.85;font-size:13px;margin-bottom:8px}
   #stage{position:relative;width:min(100%,calc((100dvh - 40px)*432/304));margin:0 auto;aspect-ratio:432/304;background:#000}
-  canvas#game{width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none}
+  canvas#game{position:relative;z-index:2;width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none}
+  /* V3.7 YouTube video background: iframe behind canvas, never blocks play */
+  #bgVideoWrap{position:absolute;inset:0;z-index:1;overflow:hidden;display:none;background:#000;pointer-events:none}
+  #bgVideoWrap.on{display:block}
+  #bgVideoWrap iframe{position:absolute;left:50%;top:50%;width:177.78%;height:177.78%;min-width:100%;min-height:100%;
+    transform:translate(-50%,-50%);border:0;pointer-events:none}
+  #btnBgSound{display:none;position:absolute;left:8px;top:8px;z-index:15;background:rgba(0,0,0,.55);color:#fff;
+    border:1px solid rgba(255,255,255,.65);border-radius:999px;padding:8px 13px;font-size:14px;font-weight:800}
+  #btnBgSound.on{display:block}
+  #btnBgSound.playing{background:rgba(46,204,113,.75)}
   #hud{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:8px 0;font-size:14px}
   .pill{background:rgba(255,255,255,.14);border-radius:999px;padding:4px 12px}
   .panel{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:12px;margin:10px 0}
@@ -102,6 +111,23 @@
     #stage{width:min(100%,calc((100dvh - 150px)*432/304))}
   }
 
+
+  /* V3.6 match ready overlay: always visible in lobby, never hidden in drawer */
+  #readyOverlay{display:none;position:absolute;inset:0;z-index:17;background:rgba(6,24,44,.72);
+    align-items:center;justify-content:center;padding:12px}
+  #readyOverlay.open{display:flex}
+  #readyOverlay .box{background:rgba(13,44,73,.96);border:2px solid #ffd83d;border-radius:16px;
+    padding:18px;width:min(360px,92%);text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.45)}
+  #readyTitle{font-size:23px;font-weight:900;margin:0 0 8px;color:#ffe45e}
+  #readySub{font-size:15px;line-height:1.65;margin:0 0 10px;white-space:pre-line}
+  #readyPlayers{display:flex;gap:8px;justify-content:center;margin:8px 0 14px}
+  #readyPlayers span{flex:1;background:rgba(255,255,255,.12);border-radius:10px;padding:9px 4px;font-size:14px}
+  #readyPlayers span.done{background:rgba(46,204,113,.35);border:1px solid #2ecc71}
+  #btnReadyBig{width:100%;padding:17px;font-size:22px;border-radius:14px}
+  #btnReadyBig.done{background:#2ecc71;color:#fff}
+  #readyOverlay .altRow{display:flex;gap:8px;margin-top:10px}
+  #readyOverlay .altRow button{flex:1;padding:11px 4px;font-size:15px}
+
   /* YouTube music player */
   #ytBox{margin-top:10px}
   #ytFrameWrap{position:relative;width:min(100%,480px);aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;display:none}
@@ -120,7 +146,7 @@
 <body>
 <div id="wrap">
   <div id="topbar">
-    <div class="title">🏐 國老大排球</div>
+    <div class="title">🏐 師哥沙灘排球</div>
     <div class="tools">
       <button id="btnFs" class="ghost">📱 全螢幕</button>
       <button id="btnSettingsTop" class="ghost">⚙️ 設定</button>
@@ -129,7 +155,9 @@
   </div>
   <div id="rotateHint">📱 手機建議橫向遊玩，並按「全螢幕」</div>
   <div id="stage">
+    <div id="bgVideoWrap"><div id="bgVideoPlayer"></div></div>
     <canvas id="game" width="432" height="304"></canvas>
+    <button id="btnBgSound" type="button">🔇 開啟背景音樂</button>
     <button id="pauseBtn" type="button" title="暫停選單">⏸</button>
     <div id="pauseOverlay">
       <div class="box">
@@ -140,6 +168,18 @@
         <button id="pmSound" class="ghost">🔊 音效：開</button>
         <button id="pmSettings" class="ghost">⚙️ 設定</button>
         <button id="pmLeave" class="ghost">🚪 離開（回首頁）</button>
+      </div>
+    </div>
+    <div id="readyOverlay">
+      <div class="box">
+        <h2 id="readyTitle">快速配對中…</h2>
+        <p id="readySub">正在尋找對手，請稍候</p>
+        <div id="readyPlayers"><span id="readyP0">1P 等待中…</span><span id="readyP1">2P 等待中…</span></div>
+        <button id="btnReadyBig" type="button">✅ 準備好了</button>
+        <div class="altRow">
+          <button id="btnReadyRequeue" class="alt" type="button" style="display:none">⚡ 重新配對</button>
+          <button id="btnReadyCancel" class="ghost" type="button">取消 / 離開</button>
+        </div>
       </div>
     </div>
   </div>
@@ -195,7 +235,8 @@
       <label>AI 難度 <select id="setAi">
         <option value="easy">簡單</option><option value="normal" selected>普通（原版）</option>
         <option value="hard">困難</option><option value="super">超級</option></select></label>
-      <label>背景 <select id="setBg"><option value="factory" selected>🏭 工廠槽車</option><option value="beach">🏖 沙灘</option></select></label>
+      <label>背景 <select id="setBg"><option value="youtube" selected>🎬 YouTube 影片</option><option value="factory">🏭 工廠槽車</option><option value="beach">🏖 沙灘</option></select></label>
+      <label>背景影片音量 <input type="range" id="bgVol" min="0" max="100" value="70"></label>
       <label>你在哪邊 <select id="setSide"><option value="0" selected>左邊 1P</option><option value="1">右邊 2P</option></select></label>
     </div>
     <div class="row">
@@ -208,6 +249,7 @@
       <label>觸控按鈕大小 <input type="range" id="touchSize" min="48" max="110" value="72"></label>
       <label>觸控透明度 <input type="range" id="touchOpacity" min="15" max="90" value="45"></label>
       <button id="btnTouch" class="ghost">顯示/隱藏觸控按鈕</button>
+      <label><input type="checkbox" id="setStickVertical" checked> 搖桿上拖跳躍／下拖下（右邊只留殺撲）</label>
     </div>
     <div class="row" id="keyBinds"></div>
     <div class="small">自訂按鍵：點按鈕後按下新鍵。AI 難度說明：普通＝原版 boldness 每回合 0–4 重抽；簡單＝boldness 0–1、站位誤差、較少殺球；困難＝boldness 2–4、死區更小；超級＝boldness 固定 4、最積極飛撲與殺球。移動速度等物理不變。</div>
@@ -273,7 +315,7 @@
 
 <div id="touch">
   <div class="tgroup">
-    <div id="stick"><div id="stickKnob">◀▶</div><div id="stickHint">拖移移動（下拖＝下）</div></div>
+    <div id="stick"><div id="stickKnob">◀▶</div><div id="stickHint">上拖跳・左右移・下拖下</div></div>
   </div>
   <div class="tgroup">
     <div class="tbtn" data-t="jump">跳</div>
