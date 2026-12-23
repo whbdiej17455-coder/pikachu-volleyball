@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>皮卡丘排球 V3 高還原測試版</title>
+<title>皮卡丘排球 V3.1（私人遊玩）</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;background:#123a5e;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;
@@ -29,16 +29,28 @@
   .keys{font-size:13px;line-height:1.7;opacity:.92}
   kbd{background:#0d2c49;border:1px solid #6fa8d6;border-bottom-width:3px;border-radius:5px;padding:1px 6px;font-family:inherit}
   /* touch controls */
-  #touch{position:fixed;inset:auto 0 0 0;display:none;justify-content:space-between;padding:10px;pointer-events:none;z-index:20}
+  #touch{position:fixed;inset:0;display:none;justify-content:space-between;align-items:flex-end;
+    padding:14px calc(14px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+    pointer-events:none;z-index:20;touch-action:none}
   #touch.on{display:flex}
-  .tgroup{display:flex;gap:10px;align-items:flex-end}
+  .tgroup{display:flex;gap:14px;align-items:flex-end}
+  /* virtual joystick (left thumb drag) */
+  #stick{pointer-events:auto;position:relative;border-radius:50%;touch-action:none;
+    background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.5);
+    display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none}
+  #stickKnob{position:absolute;left:50%;top:50%;border-radius:50%;pointer-events:none;
+    background:rgba(255,216,61,.75);border:2px solid rgba(255,255,255,.8);
+    display:flex;align-items:center;justify-content:center;color:#5a3b00;font-weight:800}
+  #stickHint{position:absolute;inset:auto 0 -22px 0;text-align:center;font-size:12px;color:#fff;
+    text-shadow:0 1px 3px rgba(0,0,0,.7);pointer-events:none}
   .tbtn{pointer-events:auto;border-radius:50%;background:rgba(255,255,255,.28);color:#fff;font-weight:800;
     display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;touch-action:none;
     border:2px solid rgba(255,255,255,.55)}
   .tbtn:active{background:rgba(255,216,61,.65);color:#333}
-  body.fs #wrap{max-width:none;padding:0}
-  body.fs h1,body.fs .sub,body.fs .panel,body.fs #hud{display:none}
-  body.fs #stage{width:min(100vw,calc(100dvh*432/304))}
+  body.fs{overflow:hidden}
+  body.fs #wrap{max-width:none;padding:0;height:100dvh;display:flex;align-items:center;justify-content:center}
+  body.fs h1,body.fs .sub,body.fs .panel,body.fs #hud,body.fs #status,body.fs #rotateHint{display:none}
+  body.fs #stage{width:min(100vw,calc(100dvh*432/304));height:min(100dvh,calc(100vw*304/432))}
   @media (orientation:portrait){ #rotateHint{display:block} }
   #rotateHint{display:none;text-align:center;color:#ffe45e;font-size:14px;margin:4px}
   .small{font-size:12px;opacity:.8}
@@ -46,8 +58,8 @@
 </head>
 <body>
 <div id="wrap">
-  <h1>🏐 皮卡丘排球 V3 高還原測試版</h1>
-  <div class="sub">私人遊玩 · clean-room 重實作（程式繪製素材＋合成音效）· 非官方</div>
+  <h1>🏐 皮卡丘排球 V3.1</h1>
+  <div class="sub">私人遊玩 · clean-room 重實作（程式繪製素材＋合成音效）· 非官方 · <a href="/logout" style="color:#ffe45e">登出</a></div>
   <div id="rotateHint">📱 手機建議橫向遊玩，並按「全螢幕」</div>
   <div id="stage"><canvas id="game" width="432" height="304"></canvas></div>
   <div id="hud">
@@ -68,7 +80,8 @@
       <button data-mode="replay" class="alt">▶ 回放上一場</button>
       <button id="btnStop" class="ghost">回選單</button>
       <button id="btnPause" class="ghost">暫停</button>
-      <button id="btnFs" class="ghost">全螢幕</button>
+      <button id="btnFs">📱 手機全螢幕（橫向）</button>
+      <a href="/public/anim-test.html"><button class="ghost" type="button">角色動畫測試頁</button></a>
     </div>
     <div class="keys">
       1P：<kbd>D</kbd>左 <kbd>G</kbd>右 <kbd>R</kbd>跳 <kbd>V</kbd>下 <kbd>Z</kbd>殺球/飛撲 <kbd>F</kbd>下+右　
@@ -120,14 +133,25 @@
     <div class="row" id="keyBinds"></div>
     <div class="small">自訂按鍵：點按鈕後按下新鍵。AI 難度說明：普通＝原版 boldness 每回合 0–4 重抽；簡單＝boldness 0–1、站位誤差、較少殺球；困難＝boldness 2–4、死區更小；超級＝boldness 固定 4、最積極飛撲與殺球。移動速度等物理不變。</div>
   </div>
-  <div class="small" style="text-align:center">原作 © SACHI SOFT / SAWAYAKAN Programmers、Satoshi Takenouchi (1997)；本測試版為依行為規格自行重寫之私人遊玩作品，素材與音效皆程式生成，未使用原作或第三方 repo 之程式與素材。</div>
+  <div class="panel" id="noticePanel">
+    <h2>個人非商業用途開發聲明</h2>
+    <div class="keys">
+      本專案僅供本人私人娛樂、程式研究及技術測試使用，並非商業營運專案。<br>
+      使用限制：僅供本人私人使用；不對外公開提供遊戲服務；不收取任何費用；不加入廣告或營利機制；
+      不公開散布修改後的原始碼及遊戲素材；不主張原始遊戲、角色及素材的著作權；
+      保留原作者署名及著作權聲明；透過密碼限制網站存取。<br>
+      技術開發參考：原版網頁遊戲 github.com/gorisanson/pikachu-volleyball；
+      原版 P2P 連線遊戲 github.com/gorisanson/pikachu-volleyball-p2p-online。<br>
+      本聲明僅說明私人非商業使用目的，不代表已取得原作者或第三方權利人的正式授權。
+      本版程式、像素素材與音效皆自行重寫／繪製／合成，未複製原作或第三方 repo 之程式與素材。<br>
+      原作 © SACHI SOFT / SAWAYAKAN Programmers、© Satoshi Takenouchi (1997)；角色相關權利屬其權利人。
+    </div>
+  </div>
 </div>
 
 <div id="touch">
   <div class="tgroup">
-    <div class="tbtn" data-t="left">◀</div>
-    <div class="tbtn" data-t="right">▶</div>
-    <div class="tbtn" data-t="down">▼</div>
+    <div id="stick"><div id="stickKnob">◀▶</div><div id="stickHint">拖移移動（下拖＝下）</div></div>
   </div>
   <div class="tgroup">
     <div class="tbtn" data-t="jump">跳</div>
@@ -136,6 +160,7 @@
 </div>
 
 <script src="/shared/engine.js"></script>
+<script src="/shared/sprite.js"></script>
 <script src="/shared/render.js"></script>
 <script src="/public/app.js"></script>
 </body>

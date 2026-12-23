@@ -4,7 +4,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PikaRender = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+}) (typeof self !== 'undefined' ? self : this, function () {
+  const Sprite = (typeof module === 'object' && module.exports)
+    ? require('./sprite')
+    : (typeof self !== 'undefined' ? self.PikaSprite : null);
 
   const DIGITS = {
     '0': ['01110','10001','10011','10101','11001','10001','01110'],
@@ -19,6 +22,15 @@
     '9': ['01110','10001','10001','01111','00001','00010','01100'],
   };
   function rect(ctx, x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+  function ell(ctx, x, y, rx, ry, c) {
+    ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fill();
+  }
+  function poly(ctx, pts, c) {
+    ctx.fillStyle = c; ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath(); ctx.fill();
+  }
   function digit(ctx, d, x, y, s, c, shadow) {
     const g = DIGITS[d]; if (!g) return;
     for (let r = 0; r < 7; r++) for (let col = 0; col < 5; col++) if (g[r][col] === '1') {
@@ -27,9 +39,9 @@
     }
   }
   function score(ctx, n, x, y) {
-    const s = 5; // digit ~25x35, close to original 32x32 board
-    if (n >= 10) { digit(ctx, String(Math.floor(n / 10)), x, y, s, '#fff', '#204060'); digit(ctx, String(n % 10), x + 30, y, s, '#fff', '#204060'); }
-    else digit(ctx, String(n), x + 30, y, s, '#fff', '#204060');
+    const s = 6; // digit 30x42, original-style big white numerals, no plate
+    if (n >= 10) { digit(ctx, String(Math.floor(n / 10)), x, y, s, '#fff', '#1c5d99'); digit(ctx, String(n % 10), x + 36, y, s, '#fff', '#1c5d99'); }
+    else digit(ctx, String(n), x + 18, y, s, '#fff', '#1c5d99');
   }
   function text(ctx, str, x, y, size, color, align) {
     ctx.fillStyle = color; ctx.font = 'bold ' + size + 'px "Noto Sans TC", sans-serif';
@@ -45,11 +57,8 @@
 
   // clouds: own visual RNG state passed in opts.clouds [{x,y,v,size}]
   function drawBackground(ctx, t, clouds) {
-    const bands = ['#3aa7e8','#45b2ec','#55bdf0','#6cc8f4','#84d2f7','#9fdcfa'];
+    const bands = ['#59b7ec','#68c0f0','#78c9f3','#8ad2f6','#9cdaf8','#aee2fa'];
     bands.forEach((c, i) => rect(ctx, 0, i * 32, 432, 32, c));
-    // sun
-    ctx.fillStyle = '#fff3a0'; ctx.beginPath(); ctx.arc(306, 34, 17, 0, 7); ctx.fill();
-    ctx.fillStyle = '#ffe45e'; ctx.beginPath(); ctx.arc(306, 34, 13, 0, 7); ctx.fill();
     // clouds
     (clouds || []).forEach(cl => {
       const w = 48 + cl.size, x = cl.x, y = cl.y;
@@ -101,88 +110,109 @@
     ctx.beginPath(); ctx.ellipse(x, 273, w, 5, 0, 0, 7); ctx.fill();
   }
 
-  // Pixel character drawn with rects in a 64x64 box centred at (cx,cy).
-  // facing: 1 right / -1 left. pose from state 0..6 + frame.
+  // Round chubby character drawn with ellipses/polygons in a 64x64 box
+  // centred at (cx,cy), proportions matched to the classic look by eye:
+  // one merged head+body blob, long diagonal ears with black tips, big red
+  // cheek, lightning tail. facing: 1 right / -1 left. pose from state 0..6.
   function drawPlayer(ctx, p, opts) {
     opts = opts || {};
+    if (Sprite) {
+      Sprite.draw(ctx, p);
+      const cx0 = Math.round(p.x), cy0 = Math.round(p.y);
+      if (opts.marker) {
+        ctx.fillStyle = '#e8382a';
+        ctx.beginPath(); ctx.moveTo(cx0 - 7, cy0 - 56); ctx.lineTo(cx0 + 7, cy0 - 56);
+        ctx.lineTo(cx0, cy0 - 46); ctx.closePath(); ctx.fill();
+      }
+      if (opts.name) outlined(ctx, opts.name, cx0, cy0 - 62, 11, '#ffffff');
+      return;
+    }
     const cx = Math.round(p.x), cy = Math.round(p.y);
     const f = (p.state === 3 || p.state === 4) ? (p.divingDir || p.facing || 1) : (p.facing || 1);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(f, 1);
-    if (p.state === 3) ctx.rotate(0.5);
-    if (p.state === 4) { ctx.rotate(1.25); ctx.translate(0, 6); }
-    const Y = '#ffd83d', YD = '#f0b429', BK = '#26221f', RD = '#e23b3b', WH = '#fff', BR = '#8a5a2b';
+    if (p.state === 3) ctx.rotate(0.45);
+    if (p.state === 4) { ctx.rotate(1.2); ctx.translate(0, 8); }
+    const Y = '#ffdc3d', YD = '#f2b705', BK = '#2b2620', RD = '#e8382a', WH = '#fff', BR = '#9c6224';
     const fr = p.frame || 0;
     const bob = p.state === 0 ? [0,-1,-2,-1,0][fr] : 0;
-    const legSwing = p.state === 0 ? [0,3,0,-3,0][fr] : 0;
+    const legSwing = p.state === 0 ? [0,4,0,-4,0][fr] : 0;
     const armSwing = p.state === 0 ? [0,-3,0,3,0][fr] : 0;
-    // tail (lightning) behind, left side
+    // lightning tail behind (left), brown base
     const tw = p.state === 5 ? Math.sin(fr * 1.6) * 3 : 0;
-    rect(ctx, -30, 2 + tw, 12, 7, YD); rect(ctx, -24, -6 + tw, 9, 9, Y);
-    rect(ctx, -30, -16 + tw, 12, 11, Y); rect(ctx, -19, 6 + tw, 8, 6, BR);
-    // feet
+    poly(ctx, [[-14,10+tw],[-30,12+tw],[-24,2+tw],[-34,0+tw],[-26,-14+tw],[-12,-8+tw],[-18,0+tw],[-10,2+tw]], Y);
+    poly(ctx, [[-16,12+tw],[-24,12+tw],[-19,4+tw],[-12,5+tw]], BR);
+    // ears: long, diagonal, black tips (behind head)
+    const droop = p.state === 6 ? 10 : 0;
+    poly(ctx, [[-8,-16+bob],[-30,-38+bob+droop],[-22,-42+bob+droop],[-2,-22+bob]], Y);
+    poly(ctx, [[-22,-33+bob+droop],[-30,-38+bob+droop],[-22,-42+bob+droop],[-15,-34+bob+droop]], BK);
+    poly(ctx, [[8,-20+bob],[24,-42+bob+droop],[30,-36+bob+droop],[16,-16+bob]], Y);
+    poly(ctx, [[19,-35+bob+droop],[24,-42+bob+droop],[30,-36+bob+droop],[24,-29+bob+droop]], BK);
+    // feet: flat ovals
     if (p.state === 1 || p.state === 2) {
-      rect(ctx, -14, 24, 13, 6, YD); rect(ctx, 4, 26, 13, 6, YD);
+      ell(ctx, -10, 28, 10, 5, YD); ell(ctx, 12, 29, 10, 5, YD);
     } else if (p.state === 5) {
-      rect(ctx, -15, 25, 13, 6, YD); rect(ctx, 5, 25, 13, 6, YD);
+      ell(ctx, -11, 29, 10, 5, YD); ell(ctx, 11, 29, 10, 5, YD);
     } else {
-      rect(ctx, -16 + legSwing, 26, 14, 6, YD); rect(ctx, 4 - legSwing, 26, 14, 6, YD);
+      ell(ctx, -11 + legSwing, 29, 11, 5, YD); ell(ctx, 11 - legSwing, 29, 11, 5, YD);
     }
-    // body
-    rect(ctx, -16, 2 + bob, 32, 26, Y);
-    rect(ctx, -16, 22 + bob, 32, 6, YD);
-    rect(ctx, -8, 8 + bob, 18, 16, '#ffe873');
-    // back stripes
-    rect(ctx, -16, 6 + bob, 7, 4, BR); rect(ctx, -16, 14 + bob, 7, 4, BR);
-    // arms by pose
+    // merged head+body blob with thin outline
+    ell(ctx, 0, 2 + bob, 25, 27, BK);
+    ell(ctx, 0, 2 + bob, 23.5, 25.5, Y);
+    ell(ctx, 3, 12 + bob, 15, 15, '#ffe873');
+    // back stripes peeking on the left edge
+    poly(ctx, [[-23,-2+bob],[-15,0+bob],[-15,5+bob],[-22,4+bob]], BR);
+    poly(ctx, [[-22,8+bob],[-15,9+bob],[-15,14+bob],[-21,13+bob]], BR);
+    // arms by pose (small tapered)
     if (p.state === 2) {           // spike: front arm up-forward
-      rect(ctx, 10, -26, 8, 24, Y); rect(ctx, 8, -30, 12, 8, YD);
-      rect(ctx, -20, -2, 8, 16, Y);
+      poly(ctx, [[12,-8],[26,-30],[32,-24],[18,0]], Y);
+      ell(ctx, 29, -27, 6, 6, YD);
+      poly(ctx, [[-16,2],[-26,14],[-20,18],[-11,8]], Y);
     } else if (p.state === 1) {    // jump: arms up
-      rect(ctx, 12, -18, 8, 18, Y); rect(ctx, -20, -14, 8, 16, Y);
+      poly(ctx, [[14,-6],[24,-24],[29,-19],[19,2]], Y);
+      poly(ctx, [[-14,-6],[-24,-22],[-19,-26],[-9,0]], Y);
     } else if (p.state === 3) {    // dive: arms forward
-      rect(ctx, 14, -4, 18, 8, Y); rect(ctx, 28, -6, 8, 10, YD);
+      poly(ctx, [[14,0],[34,-4],[34,4],[15,8]], Y);
+      ell(ctx, 34, 0, 6, 6, YD);
     } else if (p.state === 5) {    // win: both up, bounce
       const b2 = [0,-4,-6,-4,0][fr];
-      rect(ctx, 12, -22 + b2, 8, 20, Y); rect(ctx, -20, -22 + b2, 8, 20, Y);
+      poly(ctx, [[13,-6+b2],[24,-26+b2],[29,-21+b2],[18,2+b2]], Y);
+      poly(ctx, [[-13,-6+b2],[-24,-26+b2],[-19,-30+b2],[-8,0+b2]], Y);
     } else if (p.state === 6) {    // lose: droop
-      rect(ctx, 12, 8, 8, 16, YD); rect(ctx, -20, 8, 8, 16, YD);
+      poly(ctx, [[14,6],[24,20],[18,24],[10,12]], YD);
+      poly(ctx, [[-14,6],[-24,20],[-18,24],[-10,12]], YD);
     } else {
-      rect(ctx, 13, 6 + armSwing, 8, 15, Y); rect(ctx, -21, 6 - armSwing, 8, 15, Y);
+      poly(ctx, [[15,4+armSwing],[25,16+armSwing],[19,20+armSwing],[11,10+armSwing]], Y);
+      poly(ctx, [[-15,4-armSwing],[-25,16-armSwing],[-19,20-armSwing],[-11,10-armSwing]], Y);
     }
-    // ears
-    const droop = p.state === 6 ? 8 : 0;
-    ctx.save(); ctx.translate(-10, -18 + bob); ctx.rotate(-0.55 + droop * 0.04);
-    rect(ctx, -4, -26, 9, 28, Y); rect(ctx, -4, -26, 9, 11, BK); ctx.restore();
-    ctx.save(); ctx.translate(12, -18 + bob); ctx.rotate(0.5 + droop * 0.05);
-    rect(ctx, -4, -26, 9, 28, Y); rect(ctx, -4, -26, 9, 11, BK); ctx.restore();
-    // head
-    rect(ctx, -17, -22 + bob, 36, 28, Y);
-    rect(ctx, -17, -22 + bob, 36, 5, '#ffe873');
-    // cheek
-    ctx.fillStyle = RD; ctx.beginPath(); ctx.arc(14, -1 + bob, 5, 0, 7); ctx.fill();
-    ctx.fillStyle = '#ff8a7a'; ctx.beginPath(); ctx.arc(12, -3 + bob, 2, 0, 7); ctx.fill();
-    // eye / mouth
+    // cheek (big red circle, front side)
+    ell(ctx, 16, -2 + bob, 7, 7, RD);
+    ell(ctx, 13.5, -4.5 + bob, 2.2, 2.2, '#ff9a8a');
+    // eye / nose / mouth
     if (p.state === 6) {
-      rect(ctx, 4, -13 + bob, 7, 2, BK); rect(ctx, 6, -11 + bob, 2, 4, BK);
-      rect(ctx, 8, 2 + bob, 7, 2, BK);
+      rect(ctx, 4, -15 + bob, 8, 2, BK); rect(ctx, 7, -13 + bob, 2, 5, BK);
+      rect(ctx, 9, 4 + bob, 8, 2, BK);
+    } else if (p.state === 4) {
+      rect(ctx, 3, -16 + bob, 9, 3, BK);
+      ell(ctx, 11, 2 + bob, 4, 3, '#8a3b2b');
     } else if (p.state === 5) {
-      rect(ctx, 3, -14 + bob, 8, 3, BK);
-      ctx.fillStyle = '#8a3b2b'; ctx.beginPath(); ctx.arc(10, 0 + bob, 4, 0, 7); ctx.fill();
+      rect(ctx, 3, -16 + bob, 9, 3, BK);
+      ell(ctx, 10, 2 + bob, 5, 4, '#8a3b2b');
+      ell(ctx, 10, 4 + bob, 3, 2, '#e87a8a');
     } else {
-      ctx.fillStyle = BK; ctx.beginPath(); ctx.arc(8, -12 + bob, 4, 0, 7); ctx.fill();
-      ctx.fillStyle = WH; ctx.beginPath(); ctx.arc(9, -14 + bob, 2, 0, 7); ctx.fill();
-      rect(ctx, 15, -6 + bob, 3, 2, BK);
-      if (p.state === 2 || p.state === 3) { ctx.fillStyle = '#8a3b2b'; ctx.beginPath(); ctx.arc(11, 1 + bob, 3, 0, 7); ctx.fill(); }
-      else rect(ctx, 8, 1 + bob, 7, 2, BK);
+      ell(ctx, 8, -14 + bob, 4, 5, BK);
+      ell(ctx, 9.5, -16 + bob, 1.8, 2.2, WH);
+      rect(ctx, 16, -9 + bob, 3, 2, BK);
+      if (p.state === 2 || p.state === 3) ell(ctx, 11, 3 + bob, 4, 3, '#8a3b2b');
+      else { rect(ctx, 7, 3 + bob, 5, 2, BK); rect(ctx, 11, 4 + bob, 4, 2, BK); }
     }
     ctx.restore();
     if (opts.marker) {
-      ctx.fillStyle = '#e23b3b';
-      ctx.beginPath(); ctx.moveTo(cx - 7, cy - 52); ctx.lineTo(cx + 7, cy - 52); ctx.lineTo(cx, cy - 42); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e8382a';
+      ctx.beginPath(); ctx.moveTo(cx - 7, cy - 56); ctx.lineTo(cx + 7, cy - 56); ctx.lineTo(cx, cy - 46); ctx.closePath(); ctx.fill();
     }
-    if (opts.name) outlined(ctx, opts.name, cx, cy - 58, 11, '#ffffff');
+    if (opts.name) outlined(ctx, opts.name, cx, cy - 62, 11, '#ffffff');
   }
 
   function drawBall(ctx, b, ghost) {
@@ -229,11 +259,9 @@
       ctx.strokeStyle = 'rgba(255,210,60,.9)';
       ctx.beginPath(); ctx.arc(snap.ball.punch.x, snap.ball.punch.y, 14 - snap.ball.punch.r / 3, 0, 7); ctx.stroke();
     }
-    // score boards (original positions, dark plate for readability)
-    rect(ctx, 8, 6, 72, 44, 'rgba(18,52,94,.55)');
-    rect(ctx, 348, 6, 72, 44, 'rgba(18,52,94,.55)');
-    score(ctx, snap.scores[0], 14, 10);
-    score(ctx, snap.scores[1], 354, 10);
+    // score numerals top corners (original: plain white digits on sky)
+    score(ctx, snap.scores[0], 10, 8);
+    score(ctx, snap.scores[1], 356, 8);
     // serve indicator
     const sx = snap.server === 0 ? 44 : 388;
     ctx.fillStyle = '#ffe45e';
@@ -264,7 +292,7 @@
     };
     drawScene(ctx, snap, { tick: opts.tick, clouds: opts.clouds });
     outlined(ctx, '皮卡丘排球', 216, 44, 40, '#ffe45e');
-    outlined(ctx, 'PIKACHU VOLLEYBALL V3', 216, 76, 15, '#ffffff');
+    outlined(ctx, 'PIKACHU VOLLEYBALL V3.1', 216, 76, 15, '#ffffff');
     const items = opts.items || ['單人打電腦', '同機雙人', '好友連線', '快速配對', '練習模式', 'AI 對 AI 觀戰', '設定'];
     items.forEach((it, i) => {
       const y = 118 + i * 24;

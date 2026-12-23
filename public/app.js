@@ -134,12 +134,54 @@ window.addEventListener('blur', () => held.clear());
 let touchOn = matchMedia('(pointer:coarse)').matches;
 function applyTouchStyle() {
   $('touch').className = touchOn ? 'on' : '';
+  const big = Math.max(84, settings.touchSize + 18); // right buttons big & easy
   document.querySelectorAll('.tbtn').forEach(b => {
-    b.style.width = b.style.height = settings.touchSize + 'px';
-    b.style.opacity = settings.touchOpacity / 100 + 0.25;
-    b.style.fontSize = Math.max(15, settings.touchSize * 0.3) + 'px';
+    b.style.width = b.style.height = big + 'px';
+    b.style.opacity = settings.touchOpacity / 100 + 0.2;
+    b.style.fontSize = Math.max(18, big * 0.28) + 'px';
   });
+  const stick = $('stick'), knob = $('stickKnob');
+  const base = Math.max(120, settings.touchSize + 52);
+  stick.style.width = stick.style.height = base + 'px';
+  stick.style.opacity = settings.touchOpacity / 100 + 0.25;
+  knob.style.width = knob.style.height = Math.round(base * 0.46) + 'px';
+  knob.style.marginLeft = knob.style.marginTop = (-Math.round(base * 0.23)) + 'px';
+  knob.style.fontSize = Math.max(14, base * 0.14) + 'px';
 }
+/* virtual joystick: left thumb drag = move left/right (down-drag = down),
+   like an arcade stick; replaces the old 4 direction buttons. */
+(function initStick() {
+  const stick = $('stick'), knob = $('stickKnob');
+  let pid = null, cx = 0, cy = 0;
+  const setDir = (dx, dy) => {
+    touchHeld.delete('left'); touchHeld.delete('right'); touchHeld.delete('down');
+    if (dx < -14) touchHeld.add('left'); else if (dx > 14) touchHeld.add('right');
+    if (dy > 30) touchHeld.add('down');
+    const max = 36, m = Math.hypot(dx, dy) || 1, k = Math.min(1, max / m);
+    knob.style.transform = 'translate(' + dx * k + 'px,' + dy * k + 'px)';
+  };
+  const end = e => {
+    if (pid !== e.pointerId) return;
+    pid = null; setDir(0, 0);
+    knob.style.transform = 'translate(0,0)';
+  };
+  stick.addEventListener('pointerdown', e => {
+    e.preventDefault(); audio();
+    pid = e.pointerId;
+    const r = stick.getBoundingClientRect();
+    cx = r.left + r.width / 2; cy = r.top + r.height / 2;
+    stick.setPointerCapture(pid);
+    setDir(e.clientX - cx, e.clientY - cy);
+  });
+  stick.addEventListener('pointermove', e => {
+    if (pid !== e.pointerId) return;
+    e.preventDefault();
+    setDir(e.clientX - cx, e.clientY - cy);
+  });
+  stick.addEventListener('pointerup', end);
+  stick.addEventListener('pointercancel', end);
+  stick.addEventListener('contextmenu', e => e.preventDefault());
+})();
 document.querySelectorAll('.tbtn').forEach(b => {
   const name = b.dataset.t;
   const down = e => {
@@ -158,7 +200,9 @@ document.querySelectorAll('.tbtn').forEach(b => {
   b.addEventListener('pointerleave', up);
   b.addEventListener('contextmenu', e => e.preventDefault());
 });
-document.addEventListener('touchmove', e => { if (e.target.closest('#touch,#stage')) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', e => {
+  if (document.body.classList.contains('fs') || e.target.closest('#touch,#stage')) e.preventDefault();
+}, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 /* ---------- game state ---------- */

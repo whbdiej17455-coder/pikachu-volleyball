@@ -9,16 +9,17 @@ const WebSocket = require('ws');
 
 const PORT = 18765;
 const server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-  env: Object.assign({}, process.env, { PORT: String(PORT), RECONNECT_MS: '8000' }),
+  env: Object.assign({}, process.env, { PORT: String(PORT), RECONNECT_MS: '8000', SITE_PASSWORD: 'test-only-password' }),
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+let AUTH_COOKIE = '';
 class Client {
   constructor(name) { this.name = name; this.msgs = []; this.waiters = []; }
   connect() {
     return new Promise((res, rej) => {
-      this.ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+      this.ws = new WebSocket(`ws://127.0.0.1:${PORT}`, { headers: { Cookie: AUTH_COOKIE } });
       this.ws.on('open', res); this.ws.on('error', rej);
       this.ws.on('message', d => {
         const m = JSON.parse(d);
@@ -54,6 +55,34 @@ async function playQuickMatch(a, b) {
 
 (async () => {
   await sleep(600);
+  // password gate: unauthenticated page redirects to /login, wrong password
+  // rejected, correct password sets cookie, unauthenticated WS refused.
+  const http = require('http');
+  const req = (method, path, body, cookie) => new Promise((res, rej) => {
+    const r = http.request({ host: '127.0.0.1', port: PORT, path, method,
+      headers: Object.assign(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {},
+                             cookie ? { Cookie: cookie } : {}) }, resp => {
+      let d = ''; resp.on('data', c => { d += c; });
+      resp.on('end', () => res({ status: resp.statusCode, headers: resp.headers, body: d }));
+    });
+    r.on('error', rej); if (body) r.write(body); r.end();
+  });
+  const gate1 = await req('GET', '/');
+  assert(gate1.status === 302 && gate1.headers.location === '/login', 'unauth redirected to login');
+  const gate2 = await req('POST', '/login', 'password=wrong');
+  assert(gate2.status === 401, 'wrong password rejected');
+  const gate3 = await req('POST', '/login', 'password=test-only-password');
+  assert(gate3.status === 302 && gate3.headers['set-cookie'], 'correct password accepted');
+  AUTH_COOKIE = gate3.headers['set-cookie'][0].split(';')[0];
+  const gate4 = await req('GET', '/', null, AUTH_COOKIE);
+  assert(gate4.status === 200 && gate4.body.includes('皮卡丘'), 'authed page loads');
+  const wsRefused = await new Promise(res => {
+    const w = new WebSocket(`ws://127.0.0.1:${PORT}`);
+    w.on('open', () => { w.close(); res(false); });
+    w.on('error', () => res(true));
+  });
+  assert(wsRefused, 'unauthenticated WS refused');
+  console.log('ok - password gate (redirect/wrong/correct/page/ws)');
   let checks = 0;
   const ok = (c, msg) => { checks++; assert(c, msg); console.log('ok', checks, '-', msg); };
 

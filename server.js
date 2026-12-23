@@ -19,11 +19,95 @@ const ROOT = __dirname;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
                '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/plain; charset=utf-8' };
 
+/* ---- Site password gate (V3.1) ----
+   Password comes ONLY from the SITE_PASSWORD environment variable (set by
+   the owner in Railway Variables; never hard-coded, never in the zip).
+   If SITE_PASSWORD is unset the site stays locked and shows setup
+   instructions instead of serving the game. Sessions are random tokens
+   held in memory; a server restart simply asks friends to log in again. */
+const SITE_PASSWORD = process.env.SITE_PASSWORD || '';
+const sessions = new Set();
+function parseCookies(req) {
+  const out = {};
+  String(req.headers.cookie || '').split(';').forEach(part => {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  });
+  return out;
+}
+function isAuthed(req) {
+  const t = parseCookies(req).pika_auth;
+  return !!t && sessions.has(t);
+}
+function passwordMatches(given) {
+  if (!SITE_PASSWORD) return false;
+  const a = crypto.createHash('sha256').update(String(given || '')).digest();
+  const b = crypto.createHash('sha256').update(SITE_PASSWORD).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+const NOTICE_HTML = '<section style="max-width:560px;margin:18px auto;text-align:left;font-size:13px;line-height:1.8;opacity:.92">'
+  + '<h2 style="font-size:15px">個人非商業用途開發聲明</h2>'
+  + '<p>本專案僅供本人私人娛樂、程式研究及技術測試使用，並非商業營運專案。僅供本人私人使用；'
+  + '不對外公開提供遊戲服務；不收取任何費用；不加入廣告或營利機制；不公開散布修改後的原始碼及遊戲素材；'
+  + '不主張原始遊戲、角色及素材的著作權；保留原作者署名及著作權聲明；透過密碼限制網站存取。</p>'
+  + '<p>原作 © SACHI SOFT / SAWAYAKAN Programmers、© Satoshi Takenouchi (1997)；'
+  + '網頁版研究致敬：gorisanson（github.com/gorisanson/pikachu-volleyball、'
+  + 'github.com/gorisanson/pikachu-volleyball-p2p-online）。'
+  + '本聲明僅說明私人非商業使用目的，不代表已取得原作者或第三方權利人的正式授權。'
+  + '本版程式、像素素材與音效皆自行重寫／繪製／合成，未複製原作或第三方 repo 之程式與素材。</p></section>';
+function loginPage(error) {
+  const setup = SITE_PASSWORD ? '' :
+    '<p style="color:#ffb3b3">尚未設定 SITE_PASSWORD：請網站擁有者到 Railway 專案 → Variables 新增 SITE_PASSWORD（自訂密碼）後重新部署。</p>';
+  return '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<title>皮卡丘排球（私人遊玩）</title></head>'
+    + '<body style="margin:0;background:#123a5e;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px 14px">'
+    + '<h1 style="font-size:22px">🏐 皮卡丘排球</h1>'
+    + '<p>私人遊玩，請輸入密碼</p>' + setup
+    + (error ? '<p style="color:#ffb3b3">密碼不正確，請再試一次</p>' : '')
+    + '<form method="POST" action="/login">'
+    + '<input type="password" name="password" autocomplete="current-password" autofocus '
+    + 'style="padding:12px;font-size:16px;border-radius:8px;border:0;width:min(280px,80vw)">'
+    + '<br><br><button type="submit" style="background:#ffd83d;color:#333;border:0;border-radius:8px;'
+    + 'padding:12px 28px;font-size:16px;font-weight:700;cursor:pointer">進入遊戲</button></form>'
+    + NOTICE_HTML + '</body></html>';
+}
+
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent(req.url.split('?')[0]);
-  if (url === '/') url = '/public/index.html';
   if (url === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, rooms: rooms.size, queue: queue.length })); }
+  if (url === '/login' && req.method === 'GET') {
+    if (isAuthed(req)) { res.writeHead(302, { Location: '/' }); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(loginPage(false));
+  }
+  if (url === '/login' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 4096) req.destroy(); });
+    req.on('end', () => {
+      const given = new URLSearchParams(body).get('password') || '';
+      if (!passwordMatches(given)) {
+        res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(loginPage(true));
+      }
+      const token = crypto.randomBytes(24).toString('hex');
+      sessions.add(token);
+      const secure = String(req.headers['x-forwarded-proto'] || '').includes('https') ? '; Secure' : '';
+      res.writeHead(302, { Location: '/',
+        'Set-Cookie': 'pika_auth=' + token + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000' + secure });
+      res.end();
+    });
+    return;
+  }
+  if (url === '/logout') {
+    sessions.delete(parseCookies(req).pika_auth);
+    res.writeHead(302, { Location: '/login',
+      'Set-Cookie': 'pika_auth=; HttpOnly; Path=/; Max-Age=0' });
+    return res.end();
+  }
+  if (!isAuthed(req)) { res.writeHead(302, { Location: '/login' }); return res.end(); }
+  if (url === '/') url = '/public/index.html';
   const file = path.normalize(path.join(ROOT, url));
   if (!file.startsWith(ROOT) || file.includes('node_modules') || file.includes('/test/')) {
     res.writeHead(403); return res.end('forbidden');
@@ -148,7 +232,10 @@ function joinRoom(ws, room, name, spectate) {
   return true;
 }
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, verifyClient: (info, cb) => {
+  if (isAuthed(info.req)) cb(true);
+  else cb(false, 401, 'unauthorized');
+} });
 wss.on('connection', ws => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });

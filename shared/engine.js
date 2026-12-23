@@ -47,7 +47,7 @@
   function newPlayer(side) {
     return {
       side, x: side === 0 ? 36 : 396, y: C.GROUND_Y, vy: 0,
-      state: 0, frame: 0, delay: 0, armDir: 1,
+      state: 0, frame: 0, delay: 0, armDir: 1, moving: 0,
       divingDir: side === 0 ? 1 : -1, lying: 0,
       boldness: 0, standby: 0, isAI: false, difficulty: 'normal',
       collision: false, facing: side === 0 ? 1 : -1,
@@ -260,6 +260,7 @@
         p.state = 2; p.delay = 5; p.frame = 0;
         this.emit('pika', { side: p.side });
       }
+      p.moving = (p.state === 0 && inp.x !== 0) ? inp.x : 0;
       // horizontal
       if (p.state === 3) p.x += p.divingDir * C.DIVE_VX;
       else if (p.state < 3) {
@@ -415,7 +416,7 @@
                 isPowerHit: this.ball.isPowerHit,
                 punch: this.ball.punch ? Object.assign({}, this.ball.punch) : null },
         players: this.players.map(p => ({ x: p.x, y: p.y, vy: p.vy, state: p.state,
-          frame: p.frame, facing: p.facing, divingDir: p.divingDir, boldness: p.boldness })),
+          frame: p.frame, facing: p.facing, moving: p.moving || 0, divingDir: p.divingDir, boldness: p.boldness })),
       };
     }
 

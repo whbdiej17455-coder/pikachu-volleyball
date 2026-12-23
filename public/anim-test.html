@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>角色動畫測試頁（V3.1）</title>
+<style>
+  body{margin:0;background:#123a5e;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:14px}
+  canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#8ad2f6;border-radius:8px;max-width:96vw}
+  button{background:#ffd83d;color:#333;border:0;border-radius:8px;padding:9px 13px;margin:4px;font-weight:700;cursor:pointer}
+  button.alt{background:#2e7fc4;color:#fff}
+  .row{margin:8px 0}
+  #info{font-size:15px;color:#ffe45e;min-height:24px}
+  .small{font-size:13px;opacity:.85;line-height:1.7;max-width:760px;margin:10px auto;text-align:left}
+</style>
+</head>
+<body>
+<h1 style="font-size:20px">角色動畫測試頁（逐影格 Sprite）</h1>
+<canvas id="cv" width="432" height="304" style="width:864px"></canvas>
+<div id="info"></div>
+<div class="row" id="actions"></div>
+<div class="row">
+  <button id="btnPlay" class="alt">⏸ 暫停</button>
+  <button id="btnPrev">◀ 上一影格</button>
+  <button id="btnNext">下一影格 ▶</button>
+  <label>速度
+    <select id="speed">
+      <option value="25">正常 25 FPS（原版邏輯幀）</option>
+      <option value="8">慢速 8 FPS</option>
+      <option value="3">超慢 3 FPS</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="flip"> 朝左（鏡像）</label>
+</div>
+<div class="small">
+  影格數：Idle 待機 2、Walking 走路 4、Jump 跳躍 3、Power Hit 殺球 5、Diving 飛撲 2、
+  倒地 1、勝利 5、失敗 2。播放速度：遊戲邏輯幀 25 FPS（高速模式 30 FPS）；
+  地面動畫每 4 邏輯幀換一影格、跳躍每幀、殺球姿勢先停 5 幀再逐幀、勝負每 5 幀。
+  錨點：64×64 影格中心＝角色碰撞中心，腳底基準列 63，碰撞盒 ±32 與影格同寬。<br>
+  素材來源說明：全部影格為本專案自行繪製的像素圖（shared/sprite.js 內逐影格像素圖），
+  比例與色票對照經典畫面取色，未複製原作或第三方 repo 的素材檔。
+  個人非商業聲明見首頁；原作 © SACHI SOFT / SAWAYAKAN Programmers、© Satoshi Takenouchi (1997)。
+</div>
+<script src="/shared/sprite.js"></script>
+<script>
+const ACTIONS = [
+  ['idle','Idle 待機',0,0],['walk','Walking 走路',0,1],['jump','Jump 跳躍',1,0],
+  ['power','Power Hit 殺球',2,0],['dive','Diving 飛撲',3,0],['down','倒地硬直',4,0],
+  ['win','勝利',5,0],['lose','失敗',6,0],
+];
+let action = ACTIONS[0], frame = 0, playing = true, last = 0;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const box = document.getElementById('actions');
+ACTIONS.forEach(a => {
+  const b = document.createElement('button');
+  b.textContent = a[1] + '（' + PikaSprite.counts[a[0]] + ' 影格）';
+  b.onclick = () => { action = a; frame = 0; draw(); };
+  box.appendChild(b);
+});
+function draw() {
+  ctx.fillStyle = '#8ad2f6'; ctx.fillRect(0,0,432,304);
+  ctx.fillStyle = '#2a9fd8'; ctx.fillRect(0,196,432,52);
+  ctx.fillStyle = '#f7dc8a'; ctx.fillRect(0,248,432,56);
+  ctx.fillStyle = '#c95f3d'; ctx.fillRect(0,248,432,10);
+  // ground baseline + collision box guides
+  ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.setLineDash([4,4]);
+  ctx.strokeRect(216-32, 212-32, 64, 64);
+  ctx.beginPath(); ctx.moveTo(0,244); ctx.lineTo(432,244); ctx.stroke();
+  ctx.setLineDash([]);
+  const flip = document.getElementById('flip').checked;
+  // map test frame onto engine state/frame/moving so pick() is exercised
+  const p = { x:216, y:212, state:action[2], moving:action[3],
+              frame: action[0]==='idle' ? frame*3 : frame,
+              facing: flip ? -1 : 1, divingDir: flip ? -1 : 1 };
+  const sel = PikaSprite.draw(ctx, p);
+  document.getElementById('info').textContent =
+    action[1] + ' — 影格 ' + (sel[1]+1) + ' / ' + PikaSprite.counts[action[0]] +
+    '（' + sel[0] + '）';
+}
+function step(d) {
+  const n = PikaSprite.counts[action[0]];
+  frame = (frame + d + n) % n; draw();
+}
+document.getElementById('btnNext').onclick = () => { playing = false; syncPlay(); step(1); };
+document.getElementById('btnPrev').onclick = () => { playing = false; syncPlay(); step(-1); };
+const btnPlay = document.getElementById('btnPlay');
+function syncPlay(){ btnPlay.textContent = playing ? '⏸ 暫停' : '▶ 播放'; }
+btnPlay.onclick = () => { playing = !playing; syncPlay(); };
+document.getElementById('flip').onchange = draw;
+function loop(ts) {
+  const fps = +document.getElementById('speed').value;
+  if (playing && ts - last >= 1000 / fps) { last = ts; step(1); }
+  requestAnimationFrame(loop);
+}
+draw(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
