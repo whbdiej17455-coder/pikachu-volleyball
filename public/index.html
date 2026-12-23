@@ -1,78 +1,142 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>皮卡丘打排球 連線版</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>皮卡丘排球 V3 高還原測試版</title>
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin:0; font-family:"PingFang TC","Microsoft JhengHei",system-ui,sans-serif; background:linear-gradient(#7ec8f7,#dff4ff); min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:10px; }
-  h1 { margin:6px 0 2px; font-size:26px; color:#5a3b00; text-shadow:0 2px 0 #ffe45e; }
-  .sub { color:#335; font-size:13px; margin-bottom:8px; }
-  #wrap { width:min(960px,100%); }
-  canvas { width:100%; aspect-ratio:432/304; image-rendering:pixelated; image-rendering:crisp-edges; display:block; border-radius:14px; box-shadow:0 8px 28px rgba(0,60,110,.35); background:#aee3ff; touch-action:none; }
-  .panel { background:rgba(255,255,255,.92); border-radius:14px; padding:12px 14px; margin-top:10px; box-shadow:0 4px 16px rgba(0,60,110,.18); }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  button { font-size:16px; font-weight:700; border:0; border-radius:10px; padding:10px 16px; cursor:pointer; background:#ffcb05; color:#4a3200; box-shadow:0 3px 0 #d9a800; }
-  button:active { transform:translateY(2px); box-shadow:0 1px 0 #d9a800; }
-  button.blue { background:#3b7dd8; color:#fff; box-shadow:0 3px 0 #2a5da8; }
-  button.ghost { background:#eef3f8; color:#335; box-shadow:0 3px 0 #c8d4e0; }
-  input { font-size:18px; letter-spacing:4px; text-transform:uppercase; width:120px; padding:9px 10px; border:2px solid #bcd; border-radius:10px; text-align:center; font-weight:700; }
-  #status { font-size:15px; font-weight:700; color:#234; min-height:22px; }
-  #share { display:none; margin-top:8px; }
-  #share input { width:min(430px,100%); letter-spacing:0; font-size:13px; text-transform:none; text-align:left; }
-  .keys { font-size:13px; color:#456; margin-top:8px; line-height:1.7; }
-  kbd { background:#fff; border:1px solid #abc; border-bottom-width:3px; border-radius:5px; padding:0 6px; font-family:inherit; font-weight:700; }
-  #touch { display:none; justify-content:space-between; margin-top:10px; user-select:none; }
-  .tgroup { display:flex; gap:10px; }
-  .tbtn { width:68px; height:68px; border-radius:50%; font-size:24px; background:rgba(255,255,255,.88); box-shadow:0 4px 0 rgba(0,60,110,.35); display:flex; align-items:center; justify-content:center; touch-action:none; }
-  .tbtn.hit { background:#ffcb05; font-size:17px; font-weight:800; color:#4a3200; }
-  @media (pointer:coarse) { #touch.on { display:flex; } .keys { display:none; } }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:#123a5e;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;
+    overscroll-behavior:none;touch-action:manipulation}
+  #wrap{max-width:980px;margin:0 auto;padding:8px}
+  h1{font-size:20px;margin:6px 0;text-align:center}
+  .sub{text-align:center;opacity:.85;font-size:13px;margin-bottom:8px}
+  #stage{position:relative;width:min(100%,calc((100dvh - 40px)*432/304));margin:0 auto;aspect-ratio:432/304;background:#000}
+  canvas#game{width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none}
+  #hud{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:8px 0;font-size:14px}
+  .pill{background:rgba(255,255,255,.14);border-radius:999px;padding:4px 12px}
+  .panel{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:12px;margin:10px 0}
+  .panel h2{font-size:16px;margin:0 0 8px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+  button{background:#ffd83d;color:#333;border:0;border-radius:8px;padding:10px 14px;font-size:15px;font-weight:700;cursor:pointer}
+  button.alt{background:#2e7fc4;color:#fff}
+  button.ghost{background:rgba(255,255,255,.15);color:#fff}
+  button:disabled{opacity:.45;cursor:default}
+  input,select{background:#0d2c49;color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:9px;font-size:15px}
+  input[type=range]{padding:0}
+  label{font-size:14px}
+  #status{min-height:22px;text-align:center;font-size:15px;color:#ffe45e}
+  .keys{font-size:13px;line-height:1.7;opacity:.92}
+  kbd{background:#0d2c49;border:1px solid #6fa8d6;border-bottom-width:3px;border-radius:5px;padding:1px 6px;font-family:inherit}
+  /* touch controls */
+  #touch{position:fixed;inset:auto 0 0 0;display:none;justify-content:space-between;padding:10px;pointer-events:none;z-index:20}
+  #touch.on{display:flex}
+  .tgroup{display:flex;gap:10px;align-items:flex-end}
+  .tbtn{pointer-events:auto;border-radius:50%;background:rgba(255,255,255,.28);color:#fff;font-weight:800;
+    display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;touch-action:none;
+    border:2px solid rgba(255,255,255,.55)}
+  .tbtn:active{background:rgba(255,216,61,.65);color:#333}
+  body.fs #wrap{max-width:none;padding:0}
+  body.fs h1,body.fs .sub,body.fs .panel,body.fs #hud{display:none}
+  body.fs #stage{width:min(100vw,calc(100dvh*432/304))}
+  @media (orientation:portrait){ #rotateHint{display:block} }
+  #rotateHint{display:none;text-align:center;color:#ffe45e;font-size:14px;margin:4px}
+  .small{font-size:12px;opacity:.8}
 </style>
 </head>
 <body>
-<h1>⚡ 皮卡丘打排球 連線版</h1>
-<div class="sub">開房間把連結傳給朋友，點進來就是 2P 直接開打，先到 15 分獲勝</div>
 <div id="wrap">
-  <canvas id="cv" width="432" height="304"></canvas>
+  <h1>🏐 皮卡丘排球 V3 高還原測試版</h1>
+  <div class="sub">私人遊玩 · clean-room 重實作（程式繪製素材＋合成音效）· 非官方</div>
+  <div id="rotateHint">📱 手機建議橫向遊玩，並按「全螢幕」</div>
+  <div id="stage"><canvas id="game" width="432" height="304"></canvas></div>
+  <div id="hud">
+    <span class="pill" id="hudMode">選單</span>
+    <span class="pill" id="hudScore">0 - 0</span>
+    <span class="pill" id="hudPing">Ping —</span>
+    <span class="pill" id="hudRoom">未連線</span>
+  </div>
+  <div id="status"></div>
 
-  <div class="panel" id="menu">
+  <div class="panel" id="menuPanel">
+    <h2>模式（也可點畫面選單 / 鍵盤 ↑↓ + Z）</h2>
     <div class="row">
-      <button id="btnCreate">🏠 建立連線房間</button>
-      <input id="codeIn" maxlength="4" placeholder="房號">
-      <button id="btnJoin" class="blue">加入房間</button>
-      <button id="btnSingle" class="ghost">🤖 單人打電腦</button>
-      <button id="btnMute" class="ghost">🔊 音效：開</button>
-    </div>
-    <div id="share" class="row">
-      <span>邀請連結：</span>
-      <input id="shareUrl" readonly>
-      <button id="btnCopy" class="blue">複製連結</button>
-    </div>
-    <div id="status" style="margin-top:8px">選一個模式開始吧</div>
-    <div class="row" id="gameBtns" style="display:none;margin-top:8px">
-      <button id="btnPause" class="ghost">⏸ 暫停</button>
-      <button id="btnRematch" class="ghost">🔄 重新開始 / 再來一局</button>
-      <button id="btnLeave" class="ghost">離開房間</button>
+      <button data-mode="ai">單人打電腦</button>
+      <button data-mode="local">同機雙人</button>
+      <button data-mode="practice">練習模式</button>
+      <button data-mode="aivai">AI 對 AI 觀戰</button>
+      <button data-mode="replay" class="alt">▶ 回放上一場</button>
+      <button id="btnStop" class="ghost">回選單</button>
+      <button id="btnPause" class="ghost">暫停</button>
+      <button id="btnFs" class="ghost">全螢幕</button>
     </div>
     <div class="keys">
-      操作（每人只控自己那隻）：<kbd>←</kbd><kbd>→</kbd> 移動、<kbd>↑</kbd> 跳躍、<kbd>Z</kbd> 或 <kbd>空白鍵</kbd> 擊球；
-      空中按擊球＝跳殺（配合←→決定角度、↑強殺平射、↓下壓短殺），地面移動中按擊球（球不在身邊）＝飛撲救球；發球時按擊球發球。
+      1P：<kbd>D</kbd>左 <kbd>G</kbd>右 <kbd>R</kbd>跳 <kbd>V</kbd>下 <kbd>Z</kbd>殺球/飛撲 <kbd>F</kbd>下+右　
+      2P：<kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> + <kbd>Enter</kbd>殺球/飛撲<br>
+      玩法：空中按殺球鍵進入殺球姿勢，碰球時以方向決定球路（按住左右＝強殺、↑上飄、↓下壓）；地面移動中按殺球鍵＝飛撲。得分方發球。
     </div>
   </div>
 
-  <div id="touch">
-    <div class="tgroup">
-      <div class="tbtn" data-k="left">◀</div>
-      <div class="tbtn" data-k="right">▶</div>
+  <div class="panel" id="onlinePanel">
+    <h2>好友連線 / 快速配對</h2>
+    <div class="row">
+      <label>暱稱 <input id="nick" maxlength="12" placeholder="你的名字" style="width:130px"></label>
+      <button id="btnCreate">開房間</button>
+      <label>房碼 <input id="roomCode" maxlength="6" placeholder="ABC123" style="width:110px;text-transform:uppercase"></label>
+      <button id="btnJoin" class="alt">加入</button>
+      <button id="btnSpectate" class="ghost">觀戰加入</button>
+      <button id="btnQuick" class="alt">隨機快速配對</button>
     </div>
-    <div class="tgroup">
-      <div class="tbtn" data-k="down">⬇</div>
-      <div class="tbtn" data-k="jump">⬆</div>
-      <div class="tbtn hit" data-k="hit">擊球</div>
+    <div class="row">
+      <button id="btnReady" disabled>準備好了</button>
+      <button id="btnRematch" disabled class="alt">再來一局（需雙方同意）</button>
+      <button id="btnCopy" disabled class="ghost">複製邀請連結</button>
+      <button id="btnLeave" disabled class="ghost">離開房間</button>
+      <span id="roomInfo" class="small"></span>
     </div>
   </div>
+
+  <div class="panel" id="settingsPanel">
+    <h2>設定（預設原版）</h2>
+    <div class="row">
+      <label>勝分 <select id="setWin"><option>5</option><option>10</option><option selected>15</option><option>21</option></select></label>
+      <label>速度 <select id="setSpeed"><option value="25" selected>原版 25FPS</option><option value="30">高速 30FPS</option></select></label>
+      <label>AI 難度 <select id="setAi">
+        <option value="easy">簡單</option><option value="normal" selected>普通（原版）</option>
+        <option value="hard">困難</option><option value="super">超級</option></select></label>
+      <label>你在哪邊 <select id="setSide"><option value="0" selected>左邊 1P</option><option value="1">右邊 2P</option></select></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="setMusic" checked> 音樂</label>
+      <label>音樂音量 <input type="range" id="volMusic" min="0" max="100" value="35"></label>
+      <label><input type="checkbox" id="setSfx" checked> 音效</label>
+      <label>音效音量 <input type="range" id="volSfx" min="0" max="100" value="70"></label>
+    </div>
+    <div class="row">
+      <label>觸控按鈕大小 <input type="range" id="touchSize" min="48" max="110" value="72"></label>
+      <label>觸控透明度 <input type="range" id="touchOpacity" min="15" max="90" value="45"></label>
+      <button id="btnTouch" class="ghost">顯示/隱藏觸控按鈕</button>
+    </div>
+    <div class="row" id="keyBinds"></div>
+    <div class="small">自訂按鍵：點按鈕後按下新鍵。AI 難度說明：普通＝原版 boldness 每回合 0–4 重抽；簡單＝boldness 0–1、站位誤差、較少殺球；困難＝boldness 2–4、死區更小；超級＝boldness 固定 4、最積極飛撲與殺球。移動速度等物理不變。</div>
+  </div>
+  <div class="small" style="text-align:center">原作 © SACHI SOFT / SAWAYAKAN Programmers、Satoshi Takenouchi (1997)；本測試版為依行為規格自行重寫之私人遊玩作品，素材與音效皆程式生成，未使用原作或第三方 repo 之程式與素材。</div>
 </div>
-<script src="app.js"></script>
+
+<div id="touch">
+  <div class="tgroup">
+    <div class="tbtn" data-t="left">◀</div>
+    <div class="tbtn" data-t="right">▶</div>
+    <div class="tbtn" data-t="down">▼</div>
+  </div>
+  <div class="tgroup">
+    <div class="tbtn" data-t="jump">跳</div>
+    <div class="tbtn" data-t="power">殺/撲</div>
+  </div>
+</div>
+
+<script src="/shared/engine.js"></script>
+<script src="/shared/render.js"></script>
+<script src="/public/app.js"></script>
 </body>
 </html>

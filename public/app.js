@@ -1,344 +1,536 @@
-// 皮卡丘打排球 連線版 V2 — 客戶端
-// 畫面以原版 432x304 像素畫布繪製後放大（image-rendering: pixelated），
-// 精靈圖為自行繪製的像素圖，音效為 WebAudio 合成（非原版音檔）。
-// 玩法致敬 1997 SACHI SOFT《対戦ぴかちゅ〜》與 gorisanson 線上重製版，
-// 未複製其程式碼/素材/音檔。僅供私人朋友遊玩，請勿公開宣傳或收費。
-const cv = document.getElementById('cv');
-const ctx = cv.getContext('2d');
+'use strict';
+/* V3 client: local modes run shared/engine.js with fixed-timestep accumulator;
+   online mode is server-authoritative, client sends inputs + interpolates. */
+const { Game } = window.PikaEngine;
+const { drawScene, drawMenu } = window.PikaRender;
+const $ = id => document.getElementById(id);
+const canvas = $('game'), ctx = canvas.getContext('2d');
 ctx.imageSmoothingEnabled = false;
-const $ = (id) => document.getElementById(id);
-const statusEl = $('status');
-const W = 432, H = 304, GROUND = 266; // 伺服器 960x540 座標映射
-const SX = W / 960, SY = H / 540;
-const mx = (x) => x * SX, my = (y) => y * SY;
 
-let ws = null, mySlot = -1, roomCode = '', mode = '';
-let state = null, prevState = null;
-const render = { ball: { x: 216, y: 170 }, players: [{ x: 108, y: GROUND }, { x: 324, y: GROUND }] };
-const input = { left: false, right: false, jump: false, hit: false, down: false };
-let lastSent = '';
-function setStatus(t) { statusEl.textContent = t; }
+const settings = Object.assign({
+  winScore: 15, fps: 25, ai: 'normal', side: 0,
+  music: true, sfx: true, volMusic: 35, volSfx: 70,
+  touchSize: 72, touchOpacity: 45, nick: '',
+  keys: { p1Left:'KeyD', p1Right:'KeyG', p1Up:'KeyR', p1Down:'KeyV', p1Power:'KeyZ', p1DownRight:'KeyF',
+          p2Left:'ArrowLeft', p2Right:'ArrowRight', p2Up:'ArrowUp', p2Down:'ArrowDown', p2Power:'Enter' },
+}, JSON.parse(localStorage.getItem('pikaV3') || '{}'));
+function saveSettings() { localStorage.setItem('pikaV3', JSON.stringify(settings)); }
 
-// ---------- 合成音效 ----------
-let audioCtx = null, muted = false;
-function beep(freq, dur, type = 'square', vol = 0.12, slideTo = null, delay = 0) {
-  if (muted) return;
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const t0 = audioCtx.currentTime + delay;
-    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, t0);
-    if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
-    g.gain.setValueAtTime(vol, t0);
-    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    o.connect(g).connect(audioCtx.destination);
-    o.start(t0); o.stop(t0 + dur + 0.02);
-  } catch (e) { /* 無音效裝置時靜默 */ }
+/* ---------- audio: WebAudio synthesis only ---------- */
+let AC = null, musicTimer = null, musicStep = 0;
+function audio() {
+  if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)();
+  if (AC.state === 'suspended') AC.resume();
+  return AC;
+}
+function tone(freq, dur, type, vol, slideTo, delay) {
+  if (!settings.sfx && type !== 'music') return;
+  const ac = audio(), t = ac.currentTime + (delay || 0);
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type === 'music' ? 'square' : (type || 'square');
+  o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  const v = (type === 'music' ? settings.volMusic : settings.volSfx) / 100 * (vol || 0.2);
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(dur, vol, freq) {
+  if (!settings.sfx) return;
+  const ac = audio(), n = Math.floor(ac.sampleRate * dur);
+  const buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const src = ac.createBufferSource(); src.buffer = buf;
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq || 900;
+  const g = ac.createGain(); g.gain.value = settings.volSfx / 100 * vol;
+  src.connect(f).connect(g).connect(ac.destination); src.start();
 }
 const sfx = {
-  hit: () => beep(520, 0.09, 'square', 0.10, 240),
-  spike: () => { beep(900, 0.16, 'sawtooth', 0.13, 140); beep(150, 0.12, 'triangle', 0.16, 60); },
-  bounce: () => beep(300, 0.07, 'triangle', 0.08, 180),
-  point: () => { beep(1320, 0.12, 'square', 0.10); beep(1760, 0.18, 'square', 0.10, null, 0.12); },
-  whistle: () => { beep(2300, 0.10, 'square', 0.06); beep(2300, 0.16, 'square', 0.06, null, 0.14); },
-  pika: () => { beep(1560, 0.08, 'sine', 0.14, 2100); beep(1900, 0.10, 'sine', 0.14, 1300, 0.09); },
-  win: () => [1046, 1318, 1568, 2093].forEach((f, i) => beep(f, 0.16, 'square', 0.10, null, i * 0.13)),
+  jump() { tone(880, .12, 'square', .12, 1320); tone(1320, .1, 'square', .1, 1760, .07); },
+  dive() { tone(740, .14, 'square', .12, 1180); },
+  pika() { tone(1046, .09, 'square', .14); tone(1318, .09, 'square', .14, null, .08); tone(1568, .14, 'square', .14, null, .16); },
+  powerHit() { noise(.18, .5, 1400); tone(160, .2, 'sine', .5, 60); },
+  hit() { tone(520, .06, 'triangle', .12, 380); },
+  ground() { noise(.22, .45, 500); tone(110, .25, 'sine', .45, 55); },
+  score() { [784, 988, 1175].forEach((f, i) => tone(f, .14, 'square', .14, null, i * .1)); },
+  win() { [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, .2, 'square', .15, null, i * .14)); },
+  menu() { tone(1175, .07, 'square', .1); },
+  confirm() { tone(784, .1, 'square', .14); tone(1175, .16, 'square', .14, null, .09); },
+  pipi() { tone(1568, .1, 'square', .13); tone(1568, .1, 'square', .13, null, .13); tone(2093, .2, 'square', .13, null, .26); },
 };
-$('btnMute').onclick = () => { muted = !muted; $('btnMute').textContent = muted ? '🔇 音效：關' : '🔊 音效：開'; if (!muted) sfx.pika(); };
+// original chiptune loop (not the original BGM)
+const MELODY = [523,0,659,784, 0,659,784,880, 784,659,587,659, 523,0,0,0,
+                587,0,698,880, 0,784,659,587, 523,587,659,0, 784,0,0,0];
+const BASS = [131,0,196,0, 147,0,220,0, 131,0,196,0, 175,0,147,0];
+function startMusic() {
+  stopMusic();
+  if (!settings.music) return;
+  musicTimer = setInterval(() => {
+    if (!settings.music) return;
+    const m = MELODY[musicStep % MELODY.length];
+    const b = BASS[musicStep % BASS.length];
+    if (m) tone(m, .16, 'music', .16);
+    if (b && musicStep % 2 === 0) tone(b, .2, 'music', .2);
+    musicStep++;
+  }, 170);
+}
+function stopMusic() { if (musicTimer) clearInterval(musicTimer); musicTimer = null; }
 
-function detectEvents(prev, cur) {
-  if (!prev || !cur) return;
-  if (cur.score[0] + cur.score[1] > prev.score[0] + prev.score[1]) {
-    sfx.point(); sfx.pika();
-    if (cur.phase === 'over') setTimeout(sfx.win, 350);
-  }
-  if (prev.phase !== 'play' && cur.phase === 'play') sfx.whistle();
-  // 球速突變 = 擊球/殺球
-  const dvx = Math.abs(cur.ball.vx - prev.ball.vx), dvy = Math.abs(cur.ball.vy - prev.ball.vy);
-  if (cur.phase === 'play' && (dvx > 6 || dvy > 9)) {
-    if (Math.abs(cur.ball.vx) > 10 || cur.ball.vy > 5) sfx.spike(); else sfx.hit();
-  }
+/* ---------- clouds (visual only, separate RNG so sync unaffected) ---------- */
+const clouds = Array.from({ length: 10 }, (_, i) => ({
+  x: (i * 97) % 460 - 40, y: 52 + (i * 37) % 96, v: 0.25 + (i % 3) * 0.18, size: (i * 7) % 18,
+}));
+function stepClouds() {
+  clouds.forEach(c => { c.x += c.v; if (c.x > 440) { c.x = -70; c.y = Math.random() * 145; } });
 }
 
-// ---------- 連線 ----------
-function connect(onOpen) {
-  if (ws && ws.readyState === 1) return onOpen();
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}`);
-  ws.onopen = onOpen;
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.t === 'joined') {
-      mySlot = msg.slot; roomCode = msg.code; mode = msg.mode;
-      $('gameBtns').style.display = 'flex';
-      $('touch').classList.add('on');
-      sfx.pika();
-      if (mode === 'online' && mySlot === 0) {
-        const url = `${location.origin}${location.pathname}?room=${roomCode}`;
-        $('shareUrl').value = url;
-        $('share').style.display = 'flex';
-        setStatus(`房間 ${roomCode} 已建立，你是 1P（左邊）。把連結傳給朋友，等他進來就開打！`);
-      } else if (mode === 'online') setStatus(`已加入房間 ${roomCode}，你是 2P（右邊），開打！`);
-      else setStatus('單人模式：你左邊，電腦右邊，開打！');
-    } else if (msg.t === 'opponent-joined') { setStatus('朋友進來了，開打！你是 1P（左邊）'); sfx.pika(); }
-    else if (msg.t === 'opponent-left') setStatus('⚠ 對手斷線了。可以按「離開房間」重新開房，或等朋友用原連結重進（房號不變）');
-    else if (msg.t === 'error') setStatus('⚠ ' + msg.message);
-    else if (msg.t === 'state') { detectEvents(state, msg); state = msg; }
-  };
-  ws.onclose = () => { if (roomCode) setStatus('⚠ 連線中斷，請重新整理頁面'); };
-}
-function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
-$('btnCreate').onclick = () => connect(() => send({ t: 'create' }));
-$('btnSingle').onclick = () => connect(() => send({ t: 'single' }));
-$('btnJoin').onclick = () => {
-  const code = $('codeIn').value.trim().toUpperCase();
-  if (code.length !== 4) return setStatus('請輸入 4 碼房號');
-  connect(() => send({ t: 'join', code }));
-};
-$('btnCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('shareUrl').value); } catch { $('shareUrl').select(); document.execCommand('copy'); }
-  setStatus('連結已複製，傳給朋友吧！');
-};
-$('btnPause').onclick = () => send({ t: 'pause' });
-$('btnRematch').onclick = () => send({ t: 'rematch' });
-$('btnLeave').onclick = () => location.href = location.pathname;
-const qRoom = new URLSearchParams(location.search).get('room');
-if (qRoom) { $('codeIn').value = qRoom.toUpperCase(); connect(() => send({ t: 'join', code: qRoom.toUpperCase() })); }
-
-// ---------- 輸入 ----------
-const KEYMAP = {
-  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
-  ArrowUp: 'jump', KeyW: 'jump', ArrowDown: 'down', KeyS: 'down',
-  KeyZ: 'hit', Space: 'hit', KeyX: 'hit',
-};
-addEventListener('keydown', (e) => { const k = KEYMAP[e.code]; if (k) { input[k] = true; e.preventDefault(); } });
-addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) { input[k] = false; e.preventDefault(); } });
-for (const btn of document.querySelectorAll('.tbtn')) {
-  const k = btn.dataset.k;
-  const on = (e) => { e.preventDefault(); input[k] = true; };
-  const off = (e) => { e.preventDefault(); input[k] = false; };
-  btn.addEventListener('pointerdown', on);
-  btn.addEventListener('pointerup', off);
-  btn.addEventListener('pointerleave', off);
-  btn.addEventListener('pointercancel', off);
-}
-setInterval(() => {
-  const s = JSON.stringify(input);
-  if (s !== lastSent && roomCode) { lastSent = s; send({ t: 'input', ...input }); }
-}, 16);
-
-// ---------- 像素精靈（自行繪製，32x30，面朝右） ----------
-const PAL = { K: '#2b2b2b', Y: '#ffd83d', y: '#f0b429', W: '#ffffff', R: '#e63946', B: '#8a5a2b', O: '#7a4a00' };
-const SPRITE = [
-'KK........................KK....',
-'KYYK......................KYYK..',
-'.KYYYK..................KYYYK...',
-'..KYYYYK...............KYYYYK...',
-'...KYYYYYK............KYYYYYK...',
-'....KYYYYYYKKKKKKKKKYYYYYYK.....',
-'..KYYYYYYYYYYYYYYYYYYYYK........',
-'...KYYYYYYYYYYYYYYYYYYK.........',
-'..KYYYYYYYYYYYYYYYYYYYYK........',
-'.KYYKKYYYYYYYYYYYYKKYYYK........',
-'.KYKWKYYYYYYYYYYYYKWKYYK........',
-'.KYYKKYYYYYYYYYYYYKKYYYK........',
-'KRRRYYYYYYYYOOYYYYYYYYRRRK......',
-'KRRRRYYYYYYYYYYYYYYRRRRK........',
-'.KRRRYYYYYYYYYYYYYYRRRK.........',
-'..KYYYYYYYYYYYYYYYYYYK..........',
-'...KYYYYYYYYYYYYYYYYK...........',
-'..KYYYKYYYYYYYYYYKYYYK..........',
-'.KYYYYYKYYYYYYYYKYYYYYK.........',
-'.KYYYYYK.YYYYYY.KYYYYYK.........',
-'..KYYYK..YYYYYY..KYYYK..........',
-'...KKK...YYYYYY...KKK...........',
-'........KYYYYYYK................',
-'.......KYYYYYYYYK...............',
-'......KYYYYYYYYYYK..............',
-'.....KYYKYYYYYYKYYK.............',
-'....KYYYK.KKKK.KYYYK............',
-'...KYYYYK....KYYYYK.............',
-'..KYYYYYYK..KYYYYYYK............',
-'..KKKKKKKK..KKKKKKKK............',
-];
-const spriteCache = {};
-function spriteCanvas(flip) {
-  const key = flip ? 'f' : 'n';
-  if (spriteCache[key]) return spriteCache[key];
-  const c = document.createElement('canvas'); c.width = 32; c.height = 30;
-  const g = c.getContext('2d');
-  SPRITE.forEach((row, y) => {
-    [...row].forEach((ch, x) => {
-      if (PAL[ch]) { g.fillStyle = PAL[ch]; g.fillRect(flip ? 31 - x : x, y, 1, 1); }
-    });
+/* ---------- input ---------- */
+const held = new Set();
+let powerPulse = [0, 0];
+let capturingKey = null;
+const KEY_LABELS = { p1Left:'1P左', p1Right:'1P右', p1Up:'1P跳', p1Down:'1P下', p1Power:'1P殺/撲', p1DownRight:'1P下+右',
+                     p2Left:'2P左', p2Right:'2P右', p2Up:'2P跳', p2Down:'2P下', p2Power:'2P殺/撲' };
+function renderKeyBinds() {
+  $('keyBinds').innerHTML = '<span>自訂按鍵：</span>' + Object.keys(KEY_LABELS).map(k =>
+    `<button class="ghost" data-key="${k}" style="padding:6px 9px;font-size:13px">${KEY_LABELS[k]} ${settings.keys[k].replace('Key','').replace('Arrow','')}</button>`).join('');
+  document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
+    capturingKey = b.dataset.key; setStatus('請按下「' + KEY_LABELS[capturingKey] + '」的新按鍵…');
   });
-  spriteCache[key] = c;
-  return c;
 }
-function drawTail(x, y, face, wag) {
-  // 閃電尾巴（像素階梯）
-  ctx.fillStyle = '#f0b429';
-  const d = -face, w = wag ? 2 : 0;
-  const seg = [[0, 0, 10, 5], [6, -6, 12, 6], [2, -12, 14, 6], [10, -20, 12, 7]];
-  for (const [dx, dy, wdt, hgt] of seg) ctx.fillRect(Math.round(x + d * (14 + dx) - (d < 0 ? wdt : 0)), Math.round(y - 14 + dy - w), wdt, hgt);
-  ctx.fillStyle = '#8a5a2b';
-  ctx.fillRect(Math.round(x + d * 12 - (d < 0 ? 6 : 0)), Math.round(y - 16), 6, 6);
-}
-function drawMouse(x, y, p, t, isMe, pose) {
-  ctx.fillStyle = 'rgba(140,95,30,.35)';
-  ctx.beginPath(); ctx.ellipse(x, GROUND + 4, 20, 4, 0, 0, 7); ctx.fill();
-  const flip = p.face < 0;
-  const img = spriteCanvas(flip);
-  const SW = 64, SH = 60;
-  ctx.save();
-  ctx.translate(Math.round(x), Math.round(y));
-  let bob = 0, rot = 0, squash = 1;
-  if (pose === 'run') bob = -Math.abs(Math.sin(t / 60)) * 3;
-  if (pose === 'dive') rot = p.diveDir * 1.35;
-  if (pose === 'fall') { rot = p.diveDir * 1.5; squash = 0.82; }
-  if (pose === 'win') bob = -Math.abs(Math.sin(t / 130)) * 10;
-  if (pose === 'lose') squash = 0.88;
-  ctx.rotate(rot); ctx.scale(1, squash); ctx.translate(0, bob);
-  drawTail(0, 0, p.face, Math.floor(t / 240) % 2 === 0);
-  ctx.drawImage(img, -SW / 2, -SH, SW, SH);
-  // 擊球手臂 + 衝擊星
-  if (p.hitFlash > 0) {
-    ctx.fillStyle = '#ffd83d';
-    ctx.fillRect(p.face > 0 ? 18 : -38, -44, 20, 8);
-    ctx.fillStyle = '#fff';
-    const sx = p.face * 42, sy = -46;
-    ctx.fillRect(sx - 2, sy - 9, 4, 18); ctx.fillRect(sx - 9, sy - 2, 18, 4);
-    ctx.fillStyle = '#ffe45e'; ctx.fillRect(sx - 4, sy - 4, 8, 8);
+const touchHeld = new Set();
+function localInput(side) {
+  const k = settings.keys, p = side === 0 ? 'p1' : 'p2';
+  let x = 0, y = 0;
+  // left priority / up priority (original)
+  if (held.has(k[p + 'Left'])) x = -1; else if (held.has(k[p + 'Right'])) x = 1;
+  if (held.has(k[p + 'Up'])) y = -1; else if (held.has(k[p + 'Down'])) y = 1;
+  if (side === 0 && held.has(k.p1DownRight)) { y = 1; if (x === 0) x = 1; }
+  // touch controls drive the human side in ai/practice/online, P1 in local
+  const touchSide = mode === 'local' ? 0 : (mode === 'online' ? online.side : settings.side);
+  if (side === touchSide) {
+    if (touchHeld.has('left')) x = -1; else if (touchHeld.has('right')) x = 1;
+    if (touchHeld.has('jump')) y = -1; else if (touchHeld.has('down')) y = 1;
   }
-  if (pose === 'fall') { // 眼睛打叉
-    ctx.strokeStyle = '#2b2b2b'; ctx.lineWidth = 2;
-    for (const ex of [-13, 13]) {
-      ctx.beginPath();
-      ctx.moveTo(ex - 4, -52); ctx.lineTo(ex + 4, -44);
-      ctx.moveTo(ex + 4, -52); ctx.lineTo(ex - 4, -44);
-      ctx.stroke();
+  const inp = { x, y, p: powerPulse[side] ? 1 : 0 };
+  return inp;
+}
+window.addEventListener('keydown', e => {
+  if (capturingKey) {
+    settings.keys[capturingKey] = e.code; capturingKey = null;
+    saveSettings(); renderKeyBinds(); setStatus('按鍵已更新'); e.preventDefault(); return;
+  }
+  if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  held.add(e.code);
+  audio();
+  if (e.code === settings.keys.p1Power) powerPulse[0] = 1;
+  if (e.code === settings.keys.p2Power) powerPulse[1] = 1;
+  if (mode === 'menu') menuKey(e.code);
+  if (mode === 'online' && (e.code === settings.keys.p1Power || e.code === settings.keys.p2Power)) sendOnlinePower();
+});
+window.addEventListener('keyup', e => held.delete(e.code));
+window.addEventListener('blur', () => held.clear());
+
+/* touch */
+let touchOn = matchMedia('(pointer:coarse)').matches;
+function applyTouchStyle() {
+  $('touch').className = touchOn ? 'on' : '';
+  document.querySelectorAll('.tbtn').forEach(b => {
+    b.style.width = b.style.height = settings.touchSize + 'px';
+    b.style.opacity = settings.touchOpacity / 100 + 0.25;
+    b.style.fontSize = Math.max(15, settings.touchSize * 0.3) + 'px';
+  });
+}
+document.querySelectorAll('.tbtn').forEach(b => {
+  const name = b.dataset.t;
+  const down = e => {
+    e.preventDefault(); audio();
+    touchHeld.add(name);
+    if (name === 'power') {
+      const side = mode === 'local' ? 0 : (mode === 'online' ? online.side : settings.side);
+      powerPulse[side] = 1;
+      if (mode === 'online') sendOnlinePower();
     }
-  }
-  ctx.restore();
-  if (isMe) {
-    ctx.fillStyle = '#e63946';
-    const ay = y - SH - 12 + Math.sin(t / 200) * 2;
-    ctx.beginPath(); ctx.moveTo(x - 6, ay); ctx.lineTo(x + 6, ay); ctx.lineTo(x, ay + 8); ctx.closePath(); ctx.fill();
-  }
+  };
+  const up = e => { e.preventDefault(); touchHeld.delete(name); };
+  b.addEventListener('pointerdown', down);
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', up);
+  b.addEventListener('pointerleave', up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+document.addEventListener('touchmove', e => { if (e.target.closest('#touch,#stage')) e.preventDefault(); }, { passive: false });
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+/* ---------- game state ---------- */
+let mode = 'menu';           // menu|ai|local|practice|aivai|replay|online
+let game = null, prevSnap = null, curSnap = null, paused = false;
+let menuSel = 0, menuIdle = 0, tick = 0;
+let replay = null, recording = null;
+const MENU_ITEMS = ['單人打電腦', '同機雙人', '好友連線', '快速配對', '練習模式', 'AI 對 AI 觀戰', '設定'];
+const MENU_MODES = ['ai', 'local', 'online-create', 'quick', 'practice', 'aivai', 'settings'];
+
+function setStatus(s) { $('status').textContent = s; }
+function setHud() {
+  const names = { menu:'選單', ai:'單人打電腦', local:'同機雙人', practice:'練習', aivai:'AI 對 AI', replay:'回放', online:'連線對戰' };
+  $('hudMode').textContent = names[mode] || mode;
+  if (curSnap) $('hudScore').textContent = curSnap.scores[0] + ' - ' + curSnap.scores[1];
+}
+function startLocal(m) {
+  mode = m; paused = false; menuIdle = 0;
+  const ai = [null, null];
+  if (m === 'ai' || m === 'practice') ai[1 - settings.side] = settings.ai;
+  if (m === 'aivai') { ai[0] = settings.ai; ai[1] = settings.ai; }
+  const seed = (Math.random() * 2 ** 31) >>> 0;
+  game = new Game({ winScore: m === 'practice' ? 999 : settings.winScore, fps: settings.fps,
+                    practice: m === 'practice', ai, seed, server: m === 'ai' ? 1 - settings.side : 0 });
+  recording = (m === 'ai' || m === 'local' || m === 'practice')
+    ? { seed, winScore: game.winScore, fps: settings.fps, practice: game.practice, ai, inputs: [] } : null;
+  prevSnap = curSnap = game.snapshot();
+  startMusic(); sfx.confirm(); setHud();
+  setStatus(m === 'practice' ? '練習模式：觸地不計分，盡量把球打過網！' : '比賽開始！READY 後發球自動落下');
+}
+function stopToMenu() {
+  mode = 'menu'; game = null; curSnap = null; menuIdle = 0;
+  stopMusic(); setHud(); setStatus('');
+}
+function menuKey(code) {
+  if (code === 'ArrowUp' || code === settings.keys.p1Up) { menuSel = (menuSel + MENU_ITEMS.length - 1) % MENU_ITEMS.length; sfx.menu(); }
+  else if (code === 'ArrowDown' || code === settings.keys.p1Down) { menuSel = (menuSel + 1) % MENU_ITEMS.length; sfx.menu(); }
+  else if (code === settings.keys.p1Power || code === 'Enter') activateMenu(menuSel);
+  menuIdle = 0;
+}
+function activateMenu(i) {
+  const m = MENU_MODES[i];
+  if (m === 'settings') { $('settingsPanel').scrollIntoView({ behavior: 'smooth' }); return; }
+  if (m === 'online-create') { $('onlinePanel').scrollIntoView({ behavior: 'smooth' }); connectOnline(() => sendWs({ t: 'create', name: nick(), settings: onlineSettings() })); return; }
+  if (m === 'quick') { connectOnline(() => sendWs({ t: 'quick', name: nick(), settings: onlineSettings() })); return; }
+  startLocal(m);
+}
+canvas.addEventListener('pointerdown', e => {
+  audio();
+  if (mode !== 'menu') return;
+  const r = canvas.getBoundingClientRect();
+  const y = (e.clientY - r.top) / r.height * 304;
+  const i = Math.round((y - 118) / 24);
+  if (i >= 0 && i < MENU_ITEMS.length && Math.abs(y - (118 + i * 24)) < 12) { menuSel = i; activateMenu(i); }
+});
+
+function handleEvents(events) {
+  (events || []).forEach(ev => {
+    if (ev.type === 'jump') sfx.jump();
+    else if (ev.type === 'dive') sfx.dive();
+    else if (ev.type === 'pika') sfx.pika();
+    else if (ev.type === 'powerHit') sfx.powerHit();
+    else if (ev.type === 'hit') sfx.hit();
+    else if (ev.type === 'ground') sfx.ground();
+    else if (ev.type === 'score') { sfx.score(); setStatus((ev.scorer === 0 ? '1P' : '2P') + ' 得分！' + ev.scores[0] + ' - ' + ev.scores[1]); if (navigator.vibrate) navigator.vibrate(60); }
+    else if (ev.type === 'win') { sfx.win(); setStatus('🏆 ' + (ev.winner === 0 ? '1P' : '2P') + ' 獲勝 ' + ev.scores[0] + ' - ' + ev.scores[1]); }
+    else if (ev.type === 'pipi') sfx.pipi();
+    else if (ev.type === 'ended' && recording) {
+      localStorage.setItem('pikaV3Replay', JSON.stringify(recording));
+      setStatus('比賽結束。可按「回放上一場」重播（輸入序列＋種子）。');
+    }
+  });
 }
 
-// ---------- 背景（像素風） ----------
-function px(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
-function drawBackground(t) {
-  const bands = ['#4aa8e8', '#5db4ee', '#74c2f2', '#8fd0f6', '#aadefa'];
-  bands.forEach((c, i) => px(0, i * 42, W, 42, c));
-  // 太陽
-  px(388, 14, 26, 26, '#ffe45e'); px(392, 10, 18, 34, '#ffe45e'); px(384, 18, 34, 18, '#ffe45e');
-  // 雲（像素塊）
-  ctx.fillStyle = '#ffffff';
-  for (const [cx, cy, s] of [[60, 34, 1], [190, 22, 0.7], [320, 48, 0.85]]) {
-    const x = ((cx + t * 0.008 * s) % 500) - 40;
-    px(x, cy, 52 * s, 10 * s, '#fff'); px(x + 10 * s, cy - 8 * s, 30 * s, 8 * s, '#fff'); px(x + 6 * s, cy + 10 * s, 38 * s, 6 * s, '#eaf6ff');
-  }
-  // 富士山（中央遠景）
-  ctx.fillStyle = '#7a9cc4';
-  ctx.beginPath(); ctx.moveTo(116, 208); ctx.lineTo(196, 116); ctx.lineTo(236, 116); ctx.lineTo(316, 208); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.moveTo(182, 132); ctx.lineTo(196, 116); ctx.lineTo(236, 116); ctx.lineTo(250, 132);
-  ctx.lineTo(238, 126); ctx.lineTo(228, 134); ctx.lineTo(216, 126); ctx.lineTo(204, 134); ctx.lineTo(194, 126); ctx.closePath(); ctx.fill();
-  // 海
-  px(0, 208, W, 34, '#2e9bc6'); px(0, 208, W, 4, '#7fd0e8');
-  ctx.fillStyle = 'rgba(255,255,255,.8)';
-  for (let i = 0; i < 26; i++) {
-    const wx = (i * 37 + Math.floor(t / 90 + i) % 3 * 4) % W;
-    px(wx, 216 + (i % 4) * 6, 12, 2, 'rgba(255,255,255,.8)');
-  }
-  // 沙灘
-  px(0, 242, W, H - 242, '#ffe3a1'); px(0, 242, W, 5, '#fff3cf');
-  ctx.fillStyle = '#e8c87a';
-  for (let i = 0; i < 70; i++) px((i * 61) % W, 250 + (i * 29) % 48, 3, 2, '#e8c87a');
-  // 球場線
-  px(14, GROUND + 8, W - 28, 3, '#ffffff');
-  px(14, GROUND + 8, 3, 22, '#ffffff'); px(W - 17, GROUND + 8, 3, 22, '#ffffff');
-  px(14, GROUND + 28, W - 28, 3, '#ffffff');
-}
-function drawNet() {
-  const nx = W / 2, top = my(322);
-  px(nx - 3, top - 8, 6, GROUND - top + 10, '#8a5a2b');       // 網柱
-  px(nx - 5, top - 12, 10, 6, '#ffffff');                      // 柱頭
-  ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 1;
-  for (let y = top; y <= GROUND; y += 7) { ctx.beginPath(); ctx.moveTo(nx - 13, y); ctx.lineTo(nx + 13, y); ctx.stroke(); }
-  for (let x = nx - 13; x <= nx + 13; x += 6) { ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, GROUND); ctx.stroke(); }
-  px(nx - 15, top - 4, 30, 5, '#e63946');                      // 網頂紅帶
-}
-function drawBall(x, y, spin) {
-  ctx.fillStyle = 'rgba(140,95,30,.3)';
-  ctx.beginPath(); ctx.ellipse(x, GROUND + 4, 13, 3.5, 0, 0, 7); ctx.fill();
-  ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(spin);
-  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#8a8a8a'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(0, 0, 17, 0, 7); ctx.fill(); ctx.stroke();
-  ctx.strokeStyle = '#e63946'; ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.arc(0, 0, 11, -0.5, 1.4); ctx.stroke();
-  ctx.strokeStyle = '#3b7dd8';
-  ctx.beginPath(); ctx.arc(0, 0, 11, Math.PI - 0.5, Math.PI + 1.4); ctx.stroke();
-  ctx.restore();
-}
-function bigText(txt, x, y, size, color, align = 'center') {
-  ctx.font = `900 ${size}px "PingFang TC","Microsoft JhengHei",sans-serif`;
-  ctx.textAlign = align; ctx.lineWidth = Math.max(3, size / 7);
-  ctx.strokeStyle = 'rgba(90,59,0,.9)'; ctx.strokeText(txt, x, y);
-  ctx.fillStyle = color; ctx.fillText(txt, x, y);
-}
-function poseOf(p, i) {
-  if (!state) return 'stand';
-  if (state.phase === 'over') return state.winner === i ? 'win' : 'lose';
-  if (p.dive) return p.diveT > 14 ? 'dive' : 'fall';
-  if (p.air) return 'jump';
-  if (p.moving) return 'run';
-  return 'stand';
-}
-
-function frame(t) {
-  drawBackground(t);
-  if (state) {
-    const L = 0.5;
-    render.ball.x += (mx(state.ball.x) - render.ball.x) * L;
-    render.ball.y += (my(state.ball.y) - render.ball.y) * L;
-    state.players.forEach((p, i) => {
-      render.players[i].x += (mx(p.x) - render.players[i].x) * L;
-      render.players[i].y += (my(p.y) - render.players[i].y) * L;
-    });
-    drawNet();
-    state.players.forEach((p, i) => drawMouse(render.players[i].x, render.players[i].y, p, t, i === mySlot, poseOf(p, i)));
-    drawBall(render.ball.x, render.ball.y, state.ball.spin);
-    // 比分大字（原版上方兩側）
-    bigText(String(state.score[0]), 128, 46, 40, '#ffffff');
-    bigText(String(state.score[1]), 304, 46, 40, '#ffffff');
-    ctx.font = '700 12px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#123';
-    ctx.fillText(mode === 'single' ? '你' : '1P', 128, 62);
-    ctx.fillText(mode === 'single' ? '電腦' : '2P', 304, 62);
-    if (state.phase === 'waiting') bigText('等待朋友加入…', W / 2, 130, 24, '#ffe45e');
-    else if (state.phase === 'serve') bigText(state.server === mySlot ? '你的發球！按擊球' : '對方發球', W / 2, 86, 19, '#ffffff');
-    else if (state.phase === 'point') bigText(state.lastScorer === mySlot ? '得分！⚡' : '對方得分', W / 2, 110, 26, '#ffe45e');
-    else if (state.phase === 'over') {
-      bigText(state.winner === mySlot ? '🎉 你贏了！' : '對方獲勝', W / 2, 120, 34, '#ffe45e');
-      bigText('按下方「再來一局」重打', W / 2, 148, 15, '#ffffff');
-    }
-    if (state.paused) bigText('⏸ 暫停中', W / 2, 140, 30, '#ffffff');
-  } else {
-    // 選單畫面（仿原版日文選單風格，繁中）
-    drawNet();
-    const idle = { face: 1, dive: false, diveDir: 0, hitFlash: 0 };
-    drawMouse(96, GROUND, idle, t, false, 'stand');
-    drawMouse(336, GROUND, { ...idle, face: -1 }, t, false, 'stand');
-    drawBall(W / 2, 196 + Math.sin(t / 280) * 8, t / 500);
-    bigText('皮卡丘打排球', W / 2, 58, 40, '#ffe45e');
-    bigText('～ 連線對戰 ～', W / 2, 84, 17, '#ffffff');
-    const items = ['▶ 1人でぴかちゅ〜（單人打電腦）', '▶ 連線對戰（開房邀朋友）', '▶ 操作：←→移動 ↑跳 Z擊球 ↓下壓'];
-    items.forEach((s, i) => bigText(s, W / 2, 118 + i * 24, 15, i === 1 ? '#ffe45e' : '#ffffff'));
-    bigText('用下方按鈕開始', W / 2, 200, 13, '#ffffff');
-  }
+/* fixed-timestep loop with accumulator: same logic speed at 60/120/144Hz */
+let lastTs = 0, acc = 0;
+function frame(ts) {
   requestAnimationFrame(frame);
+  if (!lastTs) lastTs = ts;
+  let dt = Math.min(250, ts - lastTs); lastTs = ts;
+  tick++;
+  stepClouds();
+  const fps = mode === 'online' ? online.fps : settings.fps;
+  const stepMs = 1000 / fps;
+
+  if (mode === 'shot') {
+    if (window.__shotScene === 'menu') drawMenu(ctx, { tick: 40, clouds, selected: 0, items: MENU_ITEMS });
+    else if (curSnap) drawScene(ctx, curSnap, { tick: 40, clouds, markerSide: window.__shotMarker ?? -1, names: window.__shotNames || null });
+    return;
+  }
+  if (mode === 'menu') {
+    menuIdle++;
+    if (menuIdle > 225) { startLocal('aivai'); setStatus('示範模式（AI 對 AI）— 按「回選單」返回'); return; }
+    drawMenu(ctx, { tick, clouds, selected: menuSel, items: MENU_ITEMS });
+    return;
+  }
+  if (mode === 'online') {
+    sendOnlineInputIfChanged();
+    drawOnline(ts);
+    return;
+  }
+  if (!game) return;
+  if (!paused) {
+    acc += dt;
+    let steps = 0;
+    while (acc >= stepMs && steps < 6) {
+      acc -= stepMs; steps++;
+      prevSnap = curSnap;
+      let inputs;
+      if (mode === 'replay' && replay) {
+        inputs = replay.inputs[replay.i++] || [{ x:0,y:0,p:0 }, { x:0,y:0,p:0 }];
+        if (replay.i > replay.inputs.length) { setStatus('回放結束'); stopToMenu(); return; }
+      } else {
+        inputs = [localInput(0), localInput(1)];
+        if (recording) recording.inputs.push(inputs);
+      }
+      powerPulse = [0, 0];
+      handleEvents(game.step(inputs));
+      curSnap = game.snapshot();
+    }
+    if (steps === 6) acc = 0;
+  }
+  const alpha = paused ? 1 : Math.min(1, acc / stepMs);
+  drawScene(ctx, interpolate(prevSnap, curSnap, alpha),
+    { tick, clouds, markerSide: mode === 'ai' || mode === 'practice' ? settings.side : -1,
+      banner: paused ? '暫停中' : null });
+  setHud();
+}
+function interpolate(a, b, alpha) {
+  if (!a || !b || alpha >= 1) return b;
+  const lerp = (u, v) => u + (v - u) * alpha;
+  const s = JSON.parse(JSON.stringify(b));
+  s.ball.x = lerp(a.ball.x, b.ball.x); s.ball.y = lerp(a.ball.y, b.ball.y);
+  s.players.forEach((p, i) => { p.x = lerp(a.players[i].x, b.players[i].x); p.y = lerp(a.players[i].y, b.players[i].y); });
+  return s;
 }
 requestAnimationFrame(frame);
+
+/* ---------- online ---------- */
+const online = { ws: null, side: -1, code: null, token: null, fps: 25,
+                 snaps: [], lastInput: '', ping: null, names: [null, null], spectator: false };
+function nick() { return $('nick').value.trim() || settings.nick || '玩家'; }
+function onlineSettings() { return { winScore: settings.winScore, fps: settings.fps }; }
+function sendWs(o) { if (online.ws && online.ws.readyState === 1) online.ws.send(JSON.stringify(o)); }
+function connectOnline(after) {
+  audio();
+  if (online.ws && online.ws.readyState === 1) { if (after) after(); return; }
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  online.ws = new WebSocket(proto + '//' + location.host);
+  online.ws.onopen = () => { setStatus('已連上伺服器'); if (after) after(); startPing(); };
+  online.ws.onmessage = e => onWs(JSON.parse(e.data));
+  online.ws.onclose = () => {
+    setStatus('連線中斷，嘗試自動重連…');
+    if (online.code && online.token) setTimeout(tryReconnect, 1200);
+  };
+}
+function tryReconnect() {
+  connectOnline(() => sendWs({ t: 'reconnect', code: online.code, token: online.token }));
+}
+let pingTimer = null;
+function startPing() {
+  clearInterval(pingTimer);
+  pingTimer = setInterval(() => sendWs({ t: 'ping', ts: performance.now() }), 2000);
+  sendWs({ t: 'ping', ts: performance.now() });
+}
+function onWs(m) {
+  if (m.t === 'pong') {
+    online.ping = Math.round(performance.now() - m.ts);
+    $('hudPing').textContent = 'Ping ' + online.ping + ' ms';
+  } else if (m.t === 'joined' || m.t === 'rejoined') {
+    online.code = m.code; online.side = m.side; online.spectator = !!m.spectator;
+    if (m.token) { online.token = m.token; sessionStorage.setItem('pikaV3Room', JSON.stringify({ code: m.code, token: m.token })); }
+    mode = 'online';
+    $('hudRoom').textContent = '房間 ' + m.code + (m.spectator ? '（觀戰）' : '（你是 ' + (m.side + 1) + 'P）');
+    $('btnReady').disabled = !!m.spectator; $('btnCopy').disabled = false; $('btnLeave').disabled = false;
+    if (m.snap) { online.snaps = [{ snap: m.snap, at: performance.now() }]; curSnap = m.snap; }
+    setStatus(m.t === 'rejoined' ? '已重連，局勢保留！' : '已加入房間 ' + m.code + '，等雙方按「準備好了」');
+    updateRoomInfo(m.room); setHud();
+  } else if (m.t === 'room') {
+    updateRoomInfo(m.room);
+  } else if (m.t === 'matched') {
+    setStatus('快速配對成功！房間 ' + m.code + '，請按「準備好了」');
+  } else if (m.t === 'queued') {
+    setStatus('快速配對排隊中，等待對手…');
+  } else if (m.t === 'start') {
+    online.fps = m.settings.fps; online.snaps = [{ snap: m.snap, at: performance.now() }];
+    curSnap = m.snap; $('btnRematch').disabled = true;
+    startMusic(); setStatus('比賽開始！');
+  } else if (m.t === 'snap') {
+    online.snaps.push({ snap: m.snap, at: performance.now() });
+    if (online.snaps.length > 4) online.snaps.shift();
+    curSnap = m.snap;
+    handleEvents(m.events);
+    if (m.snap.phase === 'ended') $('btnRematch').disabled = online.spectator;
+    setHud();
+  } else if (m.t === 'opponentLeft') {
+    setStatus('⚠️ 對手離線，保留局勢 ' + Math.round(m.graceMs / 1000) + ' 秒等待重連…');
+  } else if (m.t === 'opponentBack') {
+    setStatus('對手已重連，繼續比賽！');
+  } else if (m.t === 'paused') {
+    setStatus(m.paused ? '對方暫停了比賽' : '比賽繼續');
+  } else if (m.t === 'roomClosed') {
+    setStatus('房間已過期關閉'); leaveOnline(false);
+  } else if (m.t === 'error') {
+    setStatus('❌ ' + m.message);
+  }
+}
+function updateRoomInfo(room) {
+  if (!room) return;
+  online.names = room.players.map(p => p ? p.name : null);
+  $('roomInfo').textContent = room.players.map((p, i) =>
+    (i + 1) + 'P ' + (p ? p.name + (p.online ? '' : '（離線）') + (p.ready ? ' ✓準備' : '') : '等待加入…')).join('　') +
+    '　勝分 ' + room.settings.winScore + ' / ' + room.settings.fps + 'FPS' +
+    (room.rematch.some(Boolean) ? '　重賽同意：' + room.rematch.map(x => x ? '✓' : '…').join('/') : '');
+}
+function myOnlineInput() {
+  // either key set controls you online (original P2P behaviour)
+  const a = localInput(0), b = localInput(1);
+  return { x: a.x !== 0 ? a.x : b.x, y: a.y !== 0 ? a.y : b.y };
+}
+function sendOnlineInputIfChanged() {
+  if (online.side < 0) return;
+  const inp = myOnlineInput();
+  const key = inp.x + ',' + inp.y;
+  if (key !== online.lastInput) { online.lastInput = key; sendWs({ t: 'input', x: inp.x, y: inp.y, p: 0 }); }
+}
+function sendOnlinePower() {
+  if (online.side < 0) return;
+  const inp = myOnlineInput();
+  sendWs({ t: 'input', x: inp.x, y: inp.y, p: 1 });
+}
+function drawOnline(ts) {
+  const snaps = online.snaps;
+  if (!snaps.length) {
+    drawMenu(ctx, { tick, clouds, selected: -1, items: [] });
+    return;
+  }
+  // interpolate between last two snapshots, ~1 frame behind
+  let snap = snaps[snaps.length - 1].snap;
+  if (snaps.length >= 2) {
+    const a = snaps[snaps.length - 2], b = snaps[snaps.length - 1];
+    const span = Math.max(1, b.at - a.at);
+    const alpha = Math.min(1, (ts - b.at) / span + 0.6);
+    snap = interpolate(a.snap, b.snap, alpha);
+  }
+  drawScene(ctx, snap, { tick, clouds, markerSide: online.side, names: online.names });
+}
+function leaveOnline(notify = true) {
+  if (notify) sendWs({ t: 'leave' });
+  online.code = null; online.token = null; online.side = -1; online.snaps = [];
+  sessionStorage.removeItem('pikaV3Room');
+  $('hudRoom').textContent = '未連線'; $('roomInfo').textContent = '';
+  $('btnReady').disabled = $('btnRematch').disabled = $('btnCopy').disabled = $('btnLeave').disabled = true;
+  stopToMenu();
+}
+
+/* ---------- UI wiring ---------- */
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+  audio();
+  if (b.dataset.mode === 'replay') {
+    const raw = localStorage.getItem('pikaV3Replay');
+    if (!raw) { setStatus('尚無回放紀錄，先打完一場單人/同機比賽'); return; }
+    const r = JSON.parse(raw);
+    game = new Game({ winScore: r.winScore, fps: r.fps, practice: r.practice, ai: r.ai, seed: r.seed });
+    replay = { inputs: r.inputs, i: 0 }; recording = null; mode = 'replay'; paused = false;
+    prevSnap = curSnap = game.snapshot(); setHud(); setStatus('回放中（' + r.inputs.length + ' 幀）');
+    return;
+  }
+  startLocal(b.dataset.mode);
+});
+$('btnStop').onclick = () => { if (mode === 'online') leaveOnline(); else stopToMenu(); };
+$('btnPause').onclick = () => {
+  if (mode === 'online') { paused = !paused; sendWs({ t: 'pause', paused }); }
+  else { paused = !paused; setStatus(paused ? '暫停中' : '繼續'); }
+};
+$('btnFs').onclick = async () => {
+  try {
+    await document.documentElement.requestFullscreen();
+    document.body.classList.add('fs');
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
+  } catch (e) { setStatus('此瀏覽器不支援全螢幕'); }
+};
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) document.body.classList.remove('fs');
+});
+$('btnCreate').onclick = () => connectOnline(() => sendWs({ t: 'create', name: nick(), settings: onlineSettings() }));
+$('btnJoin').onclick = () => connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: nick() }));
+$('btnSpectate').onclick = () => connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: nick(), spectate: true }));
+$('btnQuick').onclick = () => connectOnline(() => sendWs({ t: 'quick', name: nick(), settings: onlineSettings() }));
+$('btnReady').onclick = () => { sfx.confirm(); sendWs({ t: 'ready', ready: true }); setStatus('已準備，等待對手…'); };
+$('btnRematch').onclick = () => { sendWs({ t: 'rematch', agree: true }); setStatus('已同意再來一局，等待對手同意…'); };
+$('btnLeave').onclick = () => leaveOnline();
+$('btnCopy').onclick = async () => {
+  const link = location.origin + location.pathname + '?room=' + online.code;
+  try { await navigator.clipboard.writeText(link); setStatus('邀請連結已複製：' + link); }
+  catch { setStatus('邀請連結：' + link); }
+};
+$('btnTouch').onclick = () => { touchOn = !touchOn; applyTouchStyle(); };
+
+function bindSettings() {
+  $('setWin').value = settings.winScore; $('setSpeed').value = settings.fps;
+  $('setAi').value = settings.ai; $('setSide').value = settings.side;
+  $('setMusic').checked = settings.music; $('setSfx').checked = settings.sfx;
+  $('volMusic').value = settings.volMusic; $('volSfx').value = settings.volSfx;
+  $('touchSize').value = settings.touchSize; $('touchOpacity').value = settings.touchOpacity;
+  $('nick').value = settings.nick || '';
+  const upd = () => {
+    settings.winScore = +$('setWin').value; settings.fps = +$('setSpeed').value;
+    settings.ai = $('setAi').value; settings.side = +$('setSide').value;
+    settings.music = $('setMusic').checked; settings.sfx = $('setSfx').checked;
+    settings.volMusic = +$('volMusic').value; settings.volSfx = +$('volSfx').value;
+    settings.touchSize = +$('touchSize').value; settings.touchOpacity = +$('touchOpacity').value;
+    settings.nick = $('nick').value;
+    saveSettings(); applyTouchStyle();
+    if (!settings.music) stopMusic(); else if (mode !== 'menu') startMusic();
+  };
+  ['setWin','setSpeed','setAi','setSide','setMusic','setSfx','volMusic','volSfx','touchSize','touchOpacity','nick']
+    .forEach(id => $(id).addEventListener('change', upd));
+}
+bindSettings(); renderKeyBinds(); applyTouchStyle(); setHud();
+
+/* invite link / auto-reconnect on load */
+(function init() {
+  const q = new URLSearchParams(location.search);
+  const saved = JSON.parse(sessionStorage.getItem('pikaV3Room') || 'null');
+  if (q.get('room')) {
+    $('roomCode').value = q.get('room').toUpperCase();
+    setStatus('偵測到邀請房間 ' + q.get('room').toUpperCase() + '，輸入暱稱後按「加入」');
+  } else if (saved && saved.code) {
+    online.code = saved.code; online.token = saved.token;
+    setStatus('偵測到未結束的房間 ' + saved.code + '，嘗試重連…');
+    tryReconnect();
+  }
+  // headless screenshot scenes (only with ?shot=menu|start|stand|jump|dive|spike|score|win|online|mobile)
+  const shot = q.get('shot');
+  if (shot) {
+    window.__shotScene = shot;
+    const g = new Game({ seed: 42, winScore: 15 });
+    const run = (inputsList) => inputsList.forEach(inp => g.step(inp));
+    const idle = [{ x:0,y:0,p:0 }, { x:0,y:0,p:0 }];
+    if (shot === 'start') { /* READY phase frame 0 */ }
+    else if (shot === 'stand' || shot === 'mobile' || shot === 'online') {
+      g.phase = 'play'; g.ball.x = 150; g.ball.y = 90; g.players[0].x = 108; g.players[1].x = 324;
+      g.scores = [7, 5];
+      if (shot === 'online') { window.__shotNames = ['國老大', '朋友']; window.__shotMarker = 0; }
+      if (shot === 'mobile') { touchOn = true; applyTouchStyle(); }
+    } else if (shot === 'jump') {
+      g.phase = 'play'; g.ball.x = 130; g.ball.y = 70;
+      run(Array.from({ length: 12 }, (_, i) => [{ x:1,y:i===0?-1:0,p:0 }, idle[1]]));
+    } else if (shot === 'dive') {
+      g.phase = 'play'; g.ball.x = 170; g.ball.y = 210;
+      run(Array.from({ length: 7 }, (_, i) => [{ x:1,y:0,p:i===0?1:0 }, idle[1]]));
+    } else if (shot === 'spike') {
+      g.phase = 'play'; g.players[0].x = 150; g.players[0].y = 130; g.players[0].state = 2;
+      g.players[1].x = 320; g.ball.x = 186; g.ball.y = 112; g.ball.isPowerHit = true;
+      g.ball.prevX = 168; g.ball.prevY = 108; g.ball.prev2X = 150; g.ball.prev2Y = 104;
+      g.ball.punch = { x: 186, y: 112, r: 12 }; g.scores = [12, 9];
+    } else if (shot === 'score') {
+      g.phase = 'point'; g.phaseFrame = 2; g.scores = [8, 5]; g.lastScorer = 0;
+      g.ball.x = 330; g.ball.y = 252; g.ball.punch = { x: 330, y: 272, r: 14 };
+      g.players[0].x = 140; g.players[1].x = 300; g.players[1].state = 4; g.players[1].divingDir = -1;
+    } else if (shot === 'win') {
+      g.phase = 'gameEnd'; g.phaseFrame = 60; g.scores = [15, 11]; g.winner = 0; g.gameEnded = true;
+      g.players[0].x = 140; g.players[0].state = 5; g.players[0].frame = 2;
+      g.players[1].x = 320; g.players[1].state = 6; g.players[1].frame = 3;
+      g.ball.x = 300; g.ball.y = 252;
+    }
+    game = g; curSnap = g.snapshot(); prevSnap = curSnap;
+    if (shot !== 'menu') mode = 'shot'; else mode = 'shot';
+    document.title = 'shot-' + shot;
+  }
+  window.__pika = { startLocal, get game() { return game; }, get mode() { return mode; },
+                    setMode(m) { mode = m; }, drawScene, drawMenu, ctx, clouds,
+                    setSnap(s) { curSnap = s; }, settings };
+})();
