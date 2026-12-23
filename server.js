@@ -1,4 +1,4 @@
-// 皮卡丘打排球 連線版 — 伺服器權威物理
+// 皮卡丘打排球 連線版 V2 — 伺服器權威物理（畫面/手感貼近原版）
 // 玩法致敬 1997 年 SACHI SOFT《対戦ぴかちゅ〜》與 gorisanson 的線上重製版
 // (https://github.com/gorisanson/pikachu-volleyball)，程式碼與繪圖皆為原創重寫，
 // 未複製其程式碼或素材。僅供私人娛樂，請勿公開宣傳或收費。
@@ -33,8 +33,8 @@ function newPlayer(side) {
   return {
     side, x: side === 0 ? 240 : 720, y: GROUND, vx: 0, vy: 0,
     face: side === 0 ? 1 : -1, onGround: true,
-    dive: 0, diveDir: 0, hitCd: 0, connected: false, isAI: false,
-    input: { left: false, right: false, jump: false, hit: false },
+    dive: 0, diveDir: 0, hitCd: 0, hitFlash: 0, connected: false, isAI: false,
+    input: { left: false, right: false, jump: false, hit: false, down: false },
     prevHit: false, prevJump: false, aiThink: 0, aiTarget: 0, aiErr: 0,
   };
 }
@@ -67,7 +67,7 @@ function startMatch(g) {
 // ---------- AI ----------
 function aiInput(g, p) {
   const b = g.ball, inp = p.input;
-  inp.left = inp.right = inp.jump = inp.hit = false;
+  inp.left = inp.right = inp.jump = inp.hit = inp.down = false;
   p.aiThink--;
   // 預測落點
   let t = 0, bx = b.x, by = b.y, bvx = b.vx, bvy = b.vy;
@@ -99,7 +99,7 @@ function stepPlayer(g, p) {
   const speed = 5.4;
   if (p.dive > 0) {
     p.dive--;
-    p.vx = p.diveDir * (p.dive > 14 ? 8.5 : 2.5);
+    p.vx = p.diveDir * (p.dive > 20 ? 9.0 : p.dive > 12 ? 3.0 : 0);
   } else if (p.onGround) {
     p.vx = (inp.right ? speed : 0) - (inp.left ? speed : 0);
   } else {
@@ -116,10 +116,11 @@ function stepPlayer(g, p) {
   if (inp.hit && !p.prevHit && p.onGround && p.dive === 0 && (inp.left || inp.right) && g.phase === 'play') {
     const b = g.ball;
     const nearBall = Math.abs(b.x - p.x) < 95 && b.y > p.y - 130;
-    if (!nearBall) { p.dive = 26; p.diveDir = inp.right ? 1 : -1; }
+    if (!nearBall) { p.dive = 38; p.diveDir = inp.right ? 1 : -1; }
   }
   p.prevHit = inp.hit; p.prevJump = inp.jump;
   if (p.hitCd > 0) p.hitCd--;
+  if (p.hitFlash > 0) p.hitFlash--;
 
   p.x += p.vx;
   if (!p.onGround) {
@@ -186,8 +187,9 @@ function stepBall(g) {
         let aim = dir;
         if (p.input.left) aim = -Math.abs(dir) * (p.side === 0 ? -0.4 : 1);
         if (p.input.right) aim = Math.abs(dir) * (p.side === 0 ? 1 : -0.4);
-        b.vx = aim * 11.5;
-        b.vy = 6.5;
+        if (p.input.down) { b.vx = dir * 5.5; b.vy = 8.5; }        // 下壓短殺
+        else if (p.input.jump) { b.vx = aim * 13.5; b.vy = 1.5; } // 上方向強殺（平射）
+        else { b.vx = aim * 11.5; b.vy = 6.5; }
       } else if (hitting) {
         // 地面擊球：高吊過網
         b.vx = dir * (4.6 + Math.abs(dx) * 0.045);
@@ -199,7 +201,7 @@ function stepBall(g) {
         b.vy = -10.2;
       }
       b.y = cy - rr + 2;
-      p.hitCd = 14;
+      p.hitCd = 14; p.hitFlash = 9;
       g.rally++;
     }
   }
@@ -233,13 +235,13 @@ function snapshot(g) {
   return {
     t: 'state',
     phase: g.phase, paused: g.paused, score: g.score, server: g.server,
-    winner: g.phase === 'over' ? (g.score[0] > g.score[1] ? 0 : 1) : -1,
-    ball: { x: Math.round(g.ball.x * 10) / 10, y: Math.round(g.ball.y * 10) / 10, spin: Math.round(g.ball.spin * 100) / 100 },
+    winner: g.phase === 'over' ? (g.score[0] > g.score[1] ? 0 : 1) : -1, lastScorer: g.lastScorer, timer: g.timer, rally: g.rally,
+    ball: { x: Math.round(g.ball.x * 10) / 10, y: Math.round(g.ball.y * 10) / 10, vx: Math.round(g.ball.vx * 10) / 10, vy: Math.round(g.ball.vy * 10) / 10, spin: Math.round(g.ball.spin * 100) / 100 },
     players: g.players.map(p => ({
       x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
       face: p.face, dive: p.dive > 0, diveDir: p.diveDir,
       air: !p.onGround, connected: p.connected, isAI: p.isAI,
-      moving: Math.abs(p.vx) > 0.5,
+      moving: Math.abs(p.vx) > 0.5, vy: Math.round(p.vy * 10) / 10, hitFlash: p.hitFlash, diveT: p.dive,
     })),
   };
 }
@@ -293,7 +295,7 @@ wss.on('connection', (ws) => {
       const p = ws.room.game.players[ws.slot];
       p.input = {
         left: !!msg.left, right: !!msg.right,
-        jump: !!msg.jump, hit: !!msg.hit,
+        jump: !!msg.jump, hit: !!msg.hit, down: !!msg.down,
       };
     } else if (msg.t === 'pause') {
       ws.room.game.paused = !ws.room.game.paused;

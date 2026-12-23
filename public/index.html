@@ -10,7 +10,7 @@
   h1 { margin:6px 0 2px; font-size:26px; color:#5a3b00; text-shadow:0 2px 0 #ffe45e; }
   .sub { color:#335; font-size:13px; margin-bottom:8px; }
   #wrap { width:min(960px,100%); }
-  canvas { width:100%; aspect-ratio:16/9; display:block; border-radius:14px; box-shadow:0 8px 28px rgba(0,60,110,.35); background:#aee3ff; touch-action:none; }
+  canvas { width:100%; aspect-ratio:432/304; image-rendering:pixelated; image-rendering:crisp-edges; display:block; border-radius:14px; box-shadow:0 8px 28px rgba(0,60,110,.35); background:#aee3ff; touch-action:none; }
   .panel { background:rgba(255,255,255,.92); border-radius:14px; padding:12px 14px; margin-top:10px; box-shadow:0 4px 16px rgba(0,60,110,.18); }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   button { font-size:16px; font-weight:700; border:0; border-radius:10px; padding:10px 16px; cursor:pointer; background:#ffcb05; color:#4a3200; box-shadow:0 3px 0 #d9a800; }
@@ -34,7 +34,7 @@
 <h1>⚡ 皮卡丘打排球 連線版</h1>
 <div class="sub">開房間把連結傳給朋友，點進來就是 2P 直接開打，先到 15 分獲勝</div>
 <div id="wrap">
-  <canvas id="cv" width="960" height="540"></canvas>
+  <canvas id="cv" width="432" height="304"></canvas>
 
   <div class="panel" id="menu">
     <div class="row">
@@ -42,6 +42,7 @@
       <input id="codeIn" maxlength="4" placeholder="房號">
       <button id="btnJoin" class="blue">加入房間</button>
       <button id="btnSingle" class="ghost">🤖 單人打電腦</button>
+      <button id="btnMute" class="ghost">🔊 音效：開</button>
     </div>
     <div id="share" class="row">
       <span>邀請連結：</span>
@@ -56,7 +57,7 @@
     </div>
     <div class="keys">
       操作（每人只控自己那隻）：<kbd>←</kbd><kbd>→</kbd> 移動、<kbd>↑</kbd> 跳躍、<kbd>Z</kbd> 或 <kbd>空白鍵</kbd> 擊球；
-      空中按擊球＝跳殺，地面移動中按擊球（球不在身邊）＝飛撲救球；發球時按擊球發球。
+      空中按擊球＝跳殺（配合←→決定角度、↑強殺平射、↓下壓短殺），地面移動中按擊球（球不在身邊）＝飛撲救球；發球時按擊球發球。
     </div>
   </div>
 
@@ -66,6 +67,7 @@
       <div class="tbtn" data-k="right">▶</div>
     </div>
     <div class="tgroup">
+      <div class="tbtn" data-k="down">⬇</div>
       <div class="tbtn" data-k="jump">⬆</div>
       <div class="tbtn hit" data-k="hit">擊球</div>
     </div>

@@ -1,1 +1,16 @@
-{"dependencies":{"ws":"^8.18.0"},"description":"皮卡丘打排球連線對戰版（私人娛樂）","engines":{"node":">=18"},"main":"server.js","name":"pikachu-volleyball-online","scripts":{"start":"node server.js","test":"node test/ws-test.js"},"version":"1.0.0"}
+{
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "description": "皮卡丘打排球連線對戰版 V2（私人娛樂）",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "server.js",
+  "name": "pikachu-volleyball-online",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/ws-test.js"
+  },
+  "version": "2.0.0"
+}
