@@ -56,9 +56,9 @@
   }
 
   // clouds: own visual RNG state passed in opts.clouds [{x,y,v,size}]
-  function drawBackground(ctx, t, clouds) {
+  function drawBackground(ctx, t, clouds, W) { W = W || 432; const sx = W / 432;
     const bands = ['#59b7ec','#68c0f0','#78c9f3','#8ad2f6','#9cdaf8','#aee2fa'];
-    bands.forEach((c, i) => rect(ctx, 0, i * 32, 432, 32, c));
+    bands.forEach((c, i) => rect(ctx, 0, i * 32, W, 32, c));
     // clouds
     (clouds || []).forEach(cl => {
       const w = 48 + cl.size, x = cl.x, y = cl.y;
@@ -72,37 +72,36 @@
     ctx.fillStyle = '#ffffff';
     ctx.beginPath(); ctx.moveTo(60, 138); ctx.lineTo(78, 118); ctx.lineTo(96, 138); ctx.lineTo(86, 132); ctx.lineTo(78, 140); ctx.lineTo(69, 132); ctx.closePath(); ctx.fill();
     ctx.fillStyle = '#6fae6f';
-    ctx.beginPath(); ctx.moveTo(250, 198); ctx.lineTo(330, 150); ctx.lineTo(432, 198); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(250*sx, 198); ctx.lineTo(330*sx, 150); ctx.lineTo(W, 198); ctx.closePath(); ctx.fill();
     // sea
-    rect(ctx, 0, 192, 432, 56, '#1e7fc4');
-    rect(ctx, 0, 192, 432, 6, '#3fa8dd');
-    for (let i = 0; i < 27; i++) {
+    rect(ctx, 0, 192, W, 56, '#1e7fc4');
+    rect(ctx, 0, 192, W, 6, '#3fa8dd');
+    for (let i = 0; i < Math.ceil(W/16); i++) {
       const wx = i * 16 + ((t * 1 + i * 7) % 8);
       const wy = 202 + ((i * 13 + Math.floor(t / 6)) % 34);
       rect(ctx, wx, wy, 9, 2, 'rgba(255,255,255,.75)');
     }
     // beach: red clay line, white line, yellow sand (original layout rows)
-    rect(ctx, 0, 248, 432, 16, '#c95f3d');
-    rect(ctx, 0, 248, 432, 3, '#e07a52');
-    rect(ctx, 0, 264, 432, 8, '#f4f0e6');
-    rect(ctx, 0, 272, 432, 32, '#f2d06b');
-    rect(ctx, 0, 272, 432, 4, '#f8e08a');
-    for (let i = 0; i < 60; i++) rect(ctx, (i * 73) % 432, 278 + (i * 29) % 24, 3, 2, 'rgba(190,150,60,.55)');
+    rect(ctx, 0, 248, W, 16, '#c95f3d');
+    rect(ctx, 0, 248, W, 3, '#e07a52');
+    rect(ctx, 0, 264, W, 8, '#f4f0e6');
+    rect(ctx, 0, 272, W, 32, '#f2d06b');
+    rect(ctx, 0, 272, W, 4, '#f8e08a');
+    for (let i = 0; i < 80; i++) rect(ctx, (i * 73) % W, 278 + (i * 29) % 24, 3, 2, 'rgba(190,150,60,.55)');
     // court side lines
     rect(ctx, 24, 248, 4, 40, 'rgba(255,255,255,.85)');
-    rect(ctx, 404, 248, 4, 40, 'rgba(255,255,255,.85)');
+    rect(ctx, W - 28, 248, 4, 40, 'rgba(255,255,255,.85)');
   }
 
-  function drawNet(ctx) {
-    // mesh
+  function drawNet(ctx, W) {
+    const cx = (W || 432) / 2;
     ctx.strokeStyle = 'rgba(240,248,255,.8)'; ctx.lineWidth = 1;
-    for (let x = 208; x <= 224; x += 4) { ctx.beginPath(); ctx.moveTo(x + .5, 184); ctx.lineTo(x + .5, 272); ctx.stroke(); }
-    for (let y = 188; y <= 272; y += 6) { ctx.beginPath(); ctx.moveTo(208, y + .5); ctx.lineTo(224, y + .5); ctx.stroke(); }
-    rect(ctx, 206, 184, 2, 92, '#7a4a2b'); rect(ctx, 224, 184, 2, 92, '#7a4a2b');
-    // red top band + cap (original: top sprite at y176, 8px wide post)
-    rect(ctx, 204, 176, 24, 9, '#e23b3b');
-    rect(ctx, 204, 176, 24, 3, '#ff7a6b');
-    rect(ctx, 212, 185, 8, 91, 'rgba(122,74,43,.35)');
+    for (let x = cx - 8; x <= cx + 8; x += 4) { ctx.beginPath(); ctx.moveTo(x + .5, 184); ctx.lineTo(x + .5, 272); ctx.stroke(); }
+    for (let y = 188; y <= 272; y += 6) { ctx.beginPath(); ctx.moveTo(cx - 8, y + .5); ctx.lineTo(cx + 8, y + .5); ctx.stroke(); }
+    rect(ctx, cx - 10, 184, 2, 92, '#7a4a2b'); rect(ctx, cx + 8, 184, 2, 92, '#7a4a2b');
+    rect(ctx, cx - 12, 176, 24, 9, '#e23b3b');
+    rect(ctx, cx - 12, 176, 24, 3, '#ff7a6b');
+    rect(ctx, cx - 4, 185, 8, 91, 'rgba(122,74,43,.35)');
   }
 
   function shadow(ctx, x, yGround, w) {
@@ -234,53 +233,54 @@
     ctx.beginPath(); ctx.arc(x, y, r - 1, 0, 7); ctx.stroke();
   }
 
-  function drawFactoryBackground(ctx, img) {
+  function drawFactoryBackground(ctx, img, W) { W = W || 432;
     if (img && img.complete !== false && (img.naturalWidth || img.width)) {
-      ctx.drawImage(img, 0, 0, 432, 304);
-      rect(ctx, 0, 0, 432, 304, 'rgba(20,30,45,.18)');
+      ctx.drawImage(img, 0, 0, W, 304);
+      rect(ctx, 0, 0, W, 304, 'rgba(20,30,45,.18)');
     } else {
-      rect(ctx, 0, 0, 432, 304, '#8fa3b0');
+      rect(ctx, 0, 0, W, 304, '#8fa3b0');
     }
     // court floor aligned with feet baseline (ground y=272)
-    rect(ctx, 0, 248, 432, 56, 'rgba(70,72,70,.55)');
-    rect(ctx, 0, 248, 432, 3, 'rgba(255,255,255,.85)');
-    rect(ctx, 0, 264, 432, 4, 'rgba(244,240,230,.75)');
+    rect(ctx, 0, 248, W, 56, 'rgba(70,72,70,.55)');
+    rect(ctx, 0, 248, W, 3, 'rgba(255,255,255,.85)');
+    rect(ctx, 0, 264, W, 4, 'rgba(244,240,230,.75)');
     rect(ctx, 24, 248, 4, 40, 'rgba(255,255,255,.85)');
-    rect(ctx, 404, 248, 4, 40, 'rgba(255,255,255,.85)');
+    rect(ctx, W - 28, 248, 4, 40, 'rgba(255,255,255,.85)');
   }
 
-  function drawVideoCourt(ctx) {
+  function drawVideoCourt(ctx, W) { W = W || 432;
     // V3.8: YouTube video plays in an iframe BEHIND the canvas; canvas stays
     // transparent except a dim layer + court lines so ball/players stay clear.
-    if (ctx.clearRect) ctx.clearRect(0, 0, 432, 304);
-    rect(ctx, 0, 0, 432, 304, 'rgba(10,18,30,.34)');
-    rect(ctx, 0, 248, 432, 56, 'rgba(20,24,28,.42)');
-    rect(ctx, 0, 248, 432, 3, 'rgba(255,255,255,.9)');
-    rect(ctx, 0, 264, 432, 4, 'rgba(244,240,230,.8)');
+    if (ctx.clearRect) ctx.clearRect(0, 0, W, 304);
+    rect(ctx, 0, 0, W, 304, 'rgba(10,18,30,.34)');
+    rect(ctx, 0, 248, W, 56, 'rgba(20,24,28,.42)');
+    rect(ctx, 0, 248, W, 3, 'rgba(255,255,255,.9)');
+    rect(ctx, 0, 264, W, 4, 'rgba(244,240,230,.8)');
     rect(ctx, 24, 248, 4, 40, 'rgba(255,255,255,.9)');
-    rect(ctx, 404, 248, 4, 40, 'rgba(255,255,255,.9)');
+    rect(ctx, W - 28, 248, 4, 40, 'rgba(255,255,255,.9)');
   }
 
   function drawScene(ctx, snap, opts) {
     opts = opts || {};
     const t = opts.tick || 0;
-    if (opts.background === 'youtube') drawVideoCourt(ctx);
-    else if (opts.background === 'factory') drawFactoryBackground(ctx, opts.bgImage);
-    else drawBackground(ctx, t, opts.clouds);
+    const W = snap.courtW || opts.courtW || 432, cx = W / 2;
+    if (opts.background === 'youtube') drawVideoCourt(ctx, W);
+    else if (opts.background === 'factory') drawFactoryBackground(ctx, opts.bgImage, W);
+    else drawBackground(ctx, t, opts.clouds, W);
     // shadows (fixed y=273, follow x)
-    snap.players.forEach(p => shadow(ctx, p.x, 273, 26));
+    snap.players.forEach(p => { if (p.active !== false) shadow(ctx, p.x, 273, 26); });
     shadow(ctx, snap.ball.x, 273, 16);
-    snap.players.forEach((p, i) => drawPlayer(ctx, p, {
+    snap.players.forEach((p, i) => { if (p.active === false) return; drawPlayer(ctx, p, {
       marker: opts.markerSide === i, side: i,
       name: opts.names ? opts.names[i] : null,
-    }));
+    }); });
     // power-hit afterimages: hyper at prev, trail at prev2
     if (snap.ball.isPowerHit) {
       drawBall(ctx, { x: snap.ball.prev2X, y: snap.ball.prev2Y, rotation: snap.ball.rotation }, 0.25);
       drawBall(ctx, { x: snap.ball.prevX, y: snap.ball.prevY, rotation: snap.ball.rotation }, 0.5);
     }
     drawBall(ctx, snap.ball);
-    drawNet(ctx);
+    drawNet(ctx, W);
     // punch ring
     if (snap.ball.punch && snap.ball.punch.r > 0) {
       ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3;
@@ -290,26 +290,26 @@
     }
     // score numerals top corners (original: plain white digits on sky)
     score(ctx, snap.scores[0], 10, 8);
-    score(ctx, snap.scores[1], 356, 8);
+    score(ctx, snap.scores[1], W - 76, 8);
     // serve indicator
-    const sx = snap.server === 0 ? 44 : 388;
+    const sx = snap.server === 0 ? 44 : W - 44;
     ctx.fillStyle = '#ffe45e';
     ctx.beginPath(); ctx.moveTo(sx - 6, 52); ctx.lineTo(sx + 6, 52); ctx.lineTo(sx, 60); ctx.closePath(); ctx.fill();
 
     if (snap.phase === 'ready' && Math.floor(snap.phaseFrame / 5) % 2 === 0) {
-      outlined(ctx, 'READY', 216, 50, 26, '#ffe45e');
+      outlined(ctx, 'READY', cx, 50, 26, '#ffe45e');
     }
     if (snap.phase === 'point' || snap.phase === 'fade') {
-      outlined(ctx, '得分！', 216, 66, 30, '#ffffff');
+      outlined(ctx, '得分！', cx, 66, 30, '#ffffff');
     }
     if (snap.phase === 'gameEnd' || snap.phase === 'ended') {
       const w = snap.players.length === 4 ? (snap.winner === 0 ? '左隊' : '右隊')
         : (opts.names && opts.names[snap.winner] ? opts.names[snap.winner] : (snap.winner === 0 ? '1P' : '2P'));
-      outlined(ctx, w + ' 獲勝！', 216, 60, 34, '#ffe45e');
-      outlined(ctx, snap.scores[0] + ' - ' + snap.scores[1], 216, 96, 22, '#ffffff');
+      outlined(ctx, w + ' 獲勝！', cx, 60, 34, '#ffe45e');
+      outlined(ctx, snap.scores[0] + ' - ' + snap.scores[1], cx, 96, 22, '#ffffff');
     }
-    if (opts.banner) outlined(ctx, opts.banner, 216, opts.bannerY || 120, opts.bannerSize || 24, '#ffffff');
-    if (opts.fadeAlpha) rect(ctx, 0, 0, 432, 304, 'rgba(0,0,0,' + opts.fadeAlpha + ')');
+    if (opts.banner) outlined(ctx, opts.banner, cx, opts.bannerY || 120, opts.bannerSize || 24, '#ffffff');
+    if (opts.fadeAlpha) rect(ctx, 0, 0, W, 304, 'rgba(0,0,0,' + opts.fadeAlpha + ')');
   }
 
   function drawMenu(ctx, opts) {
@@ -322,7 +322,7 @@
     };
     drawScene(ctx, snap, { tick: opts.tick, clouds: opts.clouds, background: opts.background, bgImage: opts.bgImage });
     outlined(ctx, '師哥沙灘排球', 216, 44, 40, '#ffe45e');
-    outlined(ctx, 'VOLLEYBALL V3.8 · 私人遊玩', 216, 76, 15, '#ffffff');
+    outlined(ctx, 'VOLLEYBALL V3.9 · 私人遊玩', 216, 76, 15, '#ffffff');
     const items = opts.items || ['單人打電腦', '同機雙人', '好友連線', '快速配對', '4人 PK', '練習模式', 'AI 對 AI 觀戰', '設定'];
     items.forEach((it, i) => {
       const y = 104 + i * 22;

@@ -57,7 +57,9 @@ async function playQuickMatch(a, b) {
 }
 
 (async () => {
-  await sleep(600);
+  for (let i = 0; i < 50; i++) { try { await new Promise((res, rej) => {
+    require('http').get({ host: '127.0.0.1', port: PORT, path: '/health' }, r => { r.resume(); res(); }).on('error', rej);
+  }); break; } catch { await sleep(200); } }
   // password gate: unauthenticated page redirects to /login, wrong password
   // rejected, correct password sets cookie, unauthenticated WS refused.
   const http = require('http');
@@ -94,7 +96,7 @@ async function playQuickMatch(a, b) {
 
   // room not found
   const probe = new Client('probe'); await probe.connect();
-  probe.send({ t: 'join', code: 'ZZZZZZ', name: 'x' });
+  probe.send({ t: 'join', code: '999999', name: 'x' });
   const nf = await probe.waitFor(m => m.t === 'error');
   ok(nf.code === 'roomNotFound', '加入不存在房間回 roomNotFound');
   probe.close();

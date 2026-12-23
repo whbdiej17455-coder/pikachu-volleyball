@@ -2,7 +2,7 @@
  "dependencies": {
   "ws": "^8.18.0"
  },
- "description": "師哥沙灘排球 V3.8 私人遊玩版（clean-room，私人娛樂）",
+ "description": "師哥沙灘排球 V3.9 私人遊玩版（clean-room，私人娛樂）",
  "engines": {
   "node": ">=18"
  },
@@ -14,5 +14,5 @@
   "start": "node server.js",
   "test": "node test/engine.test.js && node test/touch.test.js && node test/latency.test.js && node test/ai-matches.js && node test/online.test.js && node test/four-player.test.js"
  },
- "version": "3.8.0"
+ "version": "3.9.0"
 }

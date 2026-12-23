@@ -124,22 +124,23 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const rooms = new Map();   // code -> room
+const rooms = new Map();   // numeric code -> room (V3.9: digits only)
 const queue = [];          // quick-match waiting sockets
-const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 function newCode() {
   let c;
-  do { c = Array.from({ length: 6 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join(''); }
-  while (rooms.has(c));
+  do { c = String(crypto.randomInt(1000, 10000)); } while (rooms.has(c));
   return c;
 }
+const validRoomCode = c => /^\d{3,8}$/.test(String(c || '').trim());
+const slotSide = (room, i) => room.settings.playerCount === 4 ? (i < 2 ? 0 : 1) : i;
 const send = (ws, obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 
-function makeRoom(settings, password) {
+function makeRoom(settings, code) {
   const st = sanitizeSettings(settings);
   const room = {
-    code: newCode(), createdAt: Date.now(), lastActivity: Date.now(),
-    settings: st, password: String(password || '').slice(0, 20),
+    code: code && validRoomCode(code) ? String(code).trim() : newCode(),
+    createdAt: Date.now(), lastActivity: Date.now(),
+    settings: st, password: '',
     players: Array(st.playerCount).fill(null),
     spectators: new Set(),
     game: null, timer: null, state: 'lobby',
@@ -160,8 +161,10 @@ function sanitizeSettings(s) {
 function roomInfo(room) {
   return {
     code: room.code, state: room.state, settings: room.settings, paused: room.paused,
-    playerCount: room.settings.playerCount, hasPassword: !!room.password,
-    players: room.players.map(p => p ? { name: p.name, ready: p.ready, online: p.online, isAI: !!p.isAI } : null),
+    playerCount: room.settings.playerCount, hasPassword: false,
+    courtW: room.settings.playerCount === 4 ? 576 : 432,
+    players: room.players.map(p => p ? { name: p.name, ready: p.ready, online: p.online,
+      isAI: !!p.isAI, closed: !!p.closed, difficulty: p.difficulty || null, host: !!p.host } : null),
     rematch: room.rematch.slice(),
   };
 }
@@ -173,13 +176,21 @@ function broadcastInfo(room) { broadcast(room, { t: 'room', room: roomInfo(room)
 /* V3.6: once both players are in the lobby, both must press ready within
    READY_TIMEOUT_MS; on timeout ready flags reset and clients are told so
    they can re-queue instead of staring at a dead lobby. */
+function roomStartable(room) {
+  if (room.players.some(p => !p)) return false;               // empty human slot waits
+  const active = room.players.map((p, i) => ({ p, side: slotSide(room, i) })).filter(x => !x.p.closed);
+  return active.some(x => x.side === 0) && active.some(x => x.side === 1);
+}
+function roomAllReady(room) {
+  return roomStartable(room) && room.players.every(p => p.closed || (p.ready && p.online));
+}
 function armReadyTimer(room) {
   if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
-  if (room.state !== 'lobby' || !room.players.every(p => p && p.online)) return;
+  if (room.state !== 'lobby' || !roomStartable(room)) return;
   room.readyTimer = setTimeout(() => {
     room.readyTimer = null;
     if (room.state !== 'lobby') return;
-    room.players.forEach(p => { if (p) p.ready = false; });
+    room.players.forEach(p => { if (p && !p.isAI && !p.closed) p.ready = false; });
     broadcast(room, { t: 'readyTimeout', timeoutMs: READY_TIMEOUT_MS });
     broadcastInfo(room);
     armReadyTimer(room);
@@ -191,9 +202,10 @@ function startGame(room) {
   if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
   room.game = new Game({ winScore: room.settings.winScore, fps: room.settings.fps,
                          playerCount: room.settings.playerCount,
-                         ai: room.players.map(pl => pl && pl.isAI ? room.settings.aiDifficulty : null),
+                         ai: room.players.map(pl => pl && pl.isAI ? (pl.difficulty || room.settings.aiDifficulty) : null),
+                         active: room.players.map(pl => !!(pl && !pl.closed)),
                          seed: crypto.randomInt(1, 2 ** 31), server: 0 });
-  room.state = 'playing'; room.rematch = room.players.map(pl => !!(pl && pl.isAI)); room.paused = false;
+  room.state = 'playing'; room.rematch = room.players.map(pl => !!(pl && (pl.isAI || pl.closed))); room.paused = false;
   room.players.forEach(p => { if (p) { p.input = { x: 0, y: 0 }; p.powerPulse = 0; } });
   broadcast(room, { t: 'start', settings: room.settings, d: Net.encodeState(room.game.serialize()), hash: room.game.hash() });
   broadcastInfo(room);
@@ -202,7 +214,7 @@ function startGame(room) {
   let last = Date.now(), acc = 0;
   room.timer = setInterval(() => {
     const now = Date.now(); acc += now - last; last = now;
-    if (room.paused || room.players.some(p => p && !p.online)) { acc = 0; return; } // hold state during reconnect grace
+    if (room.paused || room.players.some(p => p && !p.closed && !p.online)) { acc = 0; return; } // hold state during reconnect grace
     let steps = 0;
     while (acc >= stepMs && steps < 5) {
       acc -= stepMs; steps += 1;
@@ -240,7 +252,7 @@ setInterval(() => {
   }
 }, 1000).unref();
 
-function joinRoom(ws, room, name, spectate) {
+function joinRoom(ws, room, name, spectate, host) {
   const slot = room.players.findIndex(p => !p);
   if (slot === -1) {
     if (spectate) {
@@ -255,9 +267,9 @@ function joinRoom(ws, room, name, spectate) {
   const player = { ws, name: String(name || ('玩家' + (slot + 1))).slice(0, 12),
                    token: crypto.randomBytes(12).toString('hex'),
                    ready: false, input: { x: 0, y: 0 }, powerPulse: 0,
-                   online: true, disconnectedAt: 0 };
+                   online: true, disconnectedAt: 0, host: !!host };
   room.players[slot] = player;
-  ws._room = room; ws._side = slot;
+  ws._room = room; ws._side = slot; ws._isHost = !!host;
   room.lastActivity = Date.now();
   send(ws, { t: 'joined', code: room.code, side: slot, token: player.token, room: roomInfo(room) });
   room.players.forEach((p, i) => { if (p && i !== slot && !p.isAI)
@@ -272,14 +284,15 @@ function fillWithAI(room) {
   room.players.forEach((p, i) => {
     if (!p) {
       room.players[i] = { ws: null, name: '電腦' + (i + 1), token: null, ready: true,
-        input: { x: 0, y: 0 }, powerPulse: 0, online: true, disconnectedAt: 0, isAI: true };
+        input: { x: 0, y: 0 }, powerPulse: 0, online: true, disconnectedAt: 0, isAI: true,
+        difficulty: room.settings.aiDifficulty };
       room.rematch[i] = true; filled++;
     }
   });
   if (filled) {
     broadcast(room, { t: 'aiFilled', filled, room: roomInfo(room) });
     broadcastInfo(room); armReadyTimer(room);
-    if (room.state === 'lobby' && room.players.every(p => p && p.ready && p.online)) startGame(room);
+    if (room.state === 'lobby' && roomAllReady(room)) startGame(room);
   }
   return filled;
 }
@@ -303,25 +316,76 @@ wss.on('connection', ws => {
     switch (m.t) {
       case 'create': {
         const n = validNick(ws, m.name); if (!n) break;
-        const r = makeRoom(m.settings, m.password);
-        joinRoom(ws, r, n, false);
+        // V3.9: room code is digits only; host may pick e.g. 123, blank = auto
+        const wanted = String(m.code != null ? m.code : (m.password || '')).trim();
+        if (wanted && !validRoomCode(wanted)) {
+          send(ws, { t: 'error', code: 'badRoomCode', message: '房碼只能用數字（3–8 位），例如 123' }); break;
+        }
+        if (wanted && rooms.has(wanted)) {
+          send(ws, { t: 'error', code: 'roomCodeTaken', message: '房碼 ' + wanted + ' 已被使用，換一組數字' }); break;
+        }
+        const r = makeRoom(m.settings, wanted || null);
+        joinRoom(ws, r, n, false, true);
         break;
       }
       case 'join': {
         const n = validNick(ws, m.name); if (!n) break;
-        const r = rooms.get(String(m.code || '').toUpperCase().trim());
-        if (!r) { send(ws, { t: 'error', code: 'roomNotFound', message: '房間不存在或已過期' }); break; }
-        if (r.password && String(m.password || '') !== r.password) {
-          send(ws, { t: 'error', code: 'badRoomPassword', message: '房間密碼錯誤，請確認後再加入' }); break;
+        const code = String(m.code || '').trim();
+        if (!validRoomCode(code)) {
+          send(ws, { t: 'error', code: 'badRoomCode', message: '房碼只能用數字（3–8 位），例如 123' }); break;
         }
-        if (!m.spectate && r.players.every(p => p)) {
+        const r = rooms.get(code);
+        if (!r) { send(ws, { t: 'error', code: 'roomNotFound', message: '找不到房碼 ' + code + '，請確認數字' }); break; }
+        if (!m.spectate && !r.players.some(p => !p)) {
           send(ws, { t: 'error', code: 'roomFull', message: '房間已滿（' + r.settings.playerCount + ' 人），可改用觀戰加入' }); break;
         }
-        joinRoom(ws, r, n, !!m.spectate);
+        joinRoom(ws, r, n, !!m.spectate, false);
+        break;
+      }
+      case 'switchTeam': {
+        // V3.9: move to an empty slot on the other team, lobby only
+        if (!room || ws._spectator || room.state !== 'lobby') break;
+        const me = room.players[ws._side];
+        if (!me || me.isAI || me.closed) break;
+        const mySide = slotSide(room, ws._side);
+        const target = room.players.findIndex((p, i) => !p && slotSide(room, i) !== mySide);
+        if (target === -1) {
+          send(ws, { t: 'error', code: 'noEmptySlot', message: '對面沒有空位，不能換隊（房主可把電腦改成真人空位）' }); break;
+        }
+        room.players[ws._side] = null;
+        me.ready = false;
+        room.players[target] = me;
+        const from = ws._side; ws._side = target;
+        room.lastActivity = Date.now();
+        send(ws, { t: 'teamSwitched', from, side: target, room: roomInfo(room) });
+        broadcastInfo(room); armReadyTimer(room);
+        break;
+      }
+      case 'setSlot': {
+        // V3.9 host: each non-human slot -> AI(easy/normal/hard) / empty / closed
+        if (!room || ws._spectator || !ws._isHost || room.state !== 'lobby') break;
+        const i = m.slot | 0;
+        if (i < 0 || i >= room.players.length) break;
+        const cur = room.players[i];
+        if (cur && !cur.isAI && !cur.closed) {
+          send(ws, { t: 'error', code: 'slotOccupied', message: '該位置有真人，不能更改' }); break;
+        }
+        if (m.kind === 'empty') room.players[i] = null;
+        else if (m.kind === 'closed') room.players[i] = { ws: null, name: '（關閉）', token: null,
+          ready: true, input: { x: 0, y: 0 }, powerPulse: 0, online: true, disconnectedAt: 0, closed: true };
+        else if (m.kind === 'ai') {
+          const d = ['easy', 'normal', 'hard'].includes(m.difficulty) ? m.difficulty : 'normal';
+          room.players[i] = { ws: null, name: '電腦' + (i + 1), token: null, ready: true,
+            input: { x: 0, y: 0 }, powerPulse: 0, online: true, disconnectedAt: 0, isAI: true, difficulty: d };
+        } else break;
+        room.rematch[i] = !!(room.players[i] && (room.players[i].isAI || room.players[i].closed));
+        room.lastActivity = Date.now();
+        broadcastInfo(room); armReadyTimer(room);
+        if (roomAllReady(room)) startGame(room);
         break;
       }
       case 'fillAI': {
-        if (!room || ws._spectator || ws._side !== 0 || room.state !== 'lobby') break;
+        if (!room || ws._spectator || !ws._isHost || room.state !== 'lobby') break;
         fillWithAI(room);
         break;
       }
@@ -340,7 +404,7 @@ wss.on('connection', ws => {
             if (q._queueTimer) { clearTimeout(q._queueTimer); q._queueTimer = null; }
           });
           const r = makeRoom(group[0]._settings);
-          group.forEach(q => joinRoom(q, r, q._name, false));
+          group.forEach((q, qi) => joinRoom(q, r, q._name, false, qi === 0));
           broadcast(r, { t: 'matched', code: r.code, room: roomInfo(r) });
           broadcastInfo(r);
         } else {
@@ -357,7 +421,7 @@ wss.on('connection', ws => {
                 group.forEach(q => { const j = queue.indexOf(q); if (j >= 0) queue.splice(j, 1);
                   if (q._queueTimer) { clearTimeout(q._queueTimer); q._queueTimer = null; } });
                 const r = makeRoom(ws._settings);
-                group.forEach(q => joinRoom(q, r, q._name, false));
+                group.forEach((q, qi) => joinRoom(q, r, q._name, false, qi === 0));
                 fillWithAI(r);
                 broadcast(r, { t: 'matched', code: r.code, room: roomInfo(r), aiFilled: true });
                 broadcastInfo(r);
@@ -382,7 +446,7 @@ wss.on('connection', ws => {
         if (slot === -1) { send(ws, { t: 'error', code: 'badToken', message: '重連憑證無效' }); break; }
         const p = r.players[slot];
         p.ws = ws; p.online = true; p.disconnectedAt = 0;
-        ws._room = r; ws._side = slot;
+        ws._room = r; ws._side = slot; ws._isHost = !!p.host;
         send(ws, { t: 'rejoined', code: r.code, side: slot, room: roomInfo(r),
                    d: r.game ? Net.encodeState(r.game.serialize()) : null, hash: r.game ? r.game.hash() : null });
         broadcast(r, { t: 'opponentBack', side: slot });
@@ -395,11 +459,11 @@ wss.on('connection', ws => {
         room.players[ws._side].ready = !!m.ready;
         room.lastActivity = Date.now();
         broadcastInfo(room);
-        if (room.state === 'lobby' && room.players.every(p => p && p.ready && p.online)) startGame(room);
+        if (room.state === 'lobby' && roomAllReady(room)) startGame(room);
         break;
       }
       case 'settings': {
-        if (!room || ws._side !== 0 || room.state === 'playing') break;
+        if (!room || !ws._isHost || room.state === 'playing') break;
         const ns = sanitizeSettings(m.settings);
         ns.playerCount = room.settings.playerCount; // room size fixed at creation
         room.settings = ns;
@@ -426,7 +490,7 @@ wss.on('connection', ws => {
         if (!room || ws._spectator) break;
         room.rematch[ws._side] = !!m.agree;
         broadcastInfo(room);
-        if (room.rematch.every(Boolean) && room.players.every(p => p && p.online)) {
+        if (room.rematch.every(Boolean) && room.players.every(p => p && (p.closed || p.online))) {
           room.players.forEach(p => { p.ready = true; });
           startGame(room);
         }
@@ -455,7 +519,9 @@ function detach(ws, explicit) {
     const leftSide = ws._side, leftName = p.name;
     room.players[ws._side] = null;
     if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
-    room.players.forEach(q => { if (q && !q.isAI) send(q.ws, { t: 'opponentLeftLobby', side: leftSide, name: leftName, room: roomInfo(room) }); });
+    if (p.host) { const nh = room.players.find(q => q && !q.isAI && !q.closed);
+      if (nh) { nh.host = true; if (nh.ws) nh.ws._isHost = true; } }
+    room.players.forEach(q => { if (q && !q.isAI && !q.closed) send(q.ws, { t: 'opponentLeftLobby', side: leftSide, name: leftName, room: roomInfo(room) }); });
     broadcastInfo(room);
     if (room.players.every(x => !x)) stopRoom(room);
     return;
@@ -473,5 +539,5 @@ setInterval(() => {
   });
 }, 15000).unref();
 
-server.listen(PORT, () => console.log('shige-beach-volleyball-v3.8 listening on ' + PORT));
+server.listen(PORT, () => console.log('shige-beach-volleyball-v3.9 listening on ' + PORT));
 module.exports = { server, rooms };

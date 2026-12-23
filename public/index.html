@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="師哥沙灘排球">
 <meta name="theme-color" content="#123a5e">
 <link rel="manifest" href="/public/manifest.webmanifest">
-<title>師哥沙灘排球 V3.8（私人遊玩）</title>
+<title>師哥沙灘排球 V3.9（私人遊玩）</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;background:#123a5e;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;
@@ -17,7 +17,7 @@
   #wrap{max-width:980px;margin:0 auto;padding:8px}
   h1{font-size:20px;margin:6px 0;text-align:center}
   .sub{text-align:center;opacity:.85;font-size:13px;margin-bottom:8px}
-  #stage{position:relative;width:min(100%,calc((100dvh - 40px)*432/304));margin:0 auto;aspect-ratio:432/304;background:#000}
+  #stage{position:relative;width:min(100%,calc((100dvh - 40px)*var(--courtW,432)/304));margin:0 auto;aspect-ratio:var(--courtW,432)/304;background:#000}
   canvas#game{position:relative;z-index:2;width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none}
   /* V3.8 YouTube video background: iframe behind canvas, never blocks play */
   #bgVideoWrap{position:absolute;inset:0;z-index:1;overflow:hidden;display:none;background:#000;pointer-events:none}
@@ -69,7 +69,7 @@
   body.fs{position:fixed;inset:0;width:100vw;height:100dvh;background:#000}
   body.fs #wrap{max-width:none;width:100vw;height:100dvh;padding:0;display:flex;align-items:center;justify-content:center;background:#000}
   body.fs h1,body.fs .sub,body.fs .panel,body.fs #hud,body.fs #status,body.fs #rotateHint{display:none}
-  body.fs #stage{width:min(100vw,calc(100dvh*432/304));height:min(100dvh,calc(100vw*304/432));flex:none}
+  body.fs #stage{width:min(100vw,calc(100dvh*var(--courtW,432)/304));height:min(100dvh,calc(100vw*304/var(--courtW,432)));flex:none}
   #btnExitFs{display:none;position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));
     z-index:40;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.6);
     border-radius:999px;padding:8px 14px;font-size:14px;font-weight:700}
@@ -89,7 +89,16 @@
   #topbar .title{font-size:19px;font-weight:800}
   #topbar .tools{display:flex;gap:6px}
   #topbar button{padding:8px 12px;font-size:14px}
-  #modeGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}
+  #btnStartGame{display:block;width:min(420px,92%);margin:14px auto;padding:22px;font-size:26px;
+    border-radius:16px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+  body.fs #btnStartGame{display:none}
+  #modeDialog{display:none;position:fixed;inset:0;z-index:60;background:rgba(6,24,44,.78);
+    align-items:center;justify-content:center;padding:14px}
+  #modeDialog.open{display:flex}
+  #modeDialog .box{background:#0d2c49;border:2px solid #ffd83d;border-radius:16px;padding:20px;
+    width:min(520px,96%);max-height:96%;overflow:auto;text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.5)}
+  #modeDialog h2{margin:0 0 6px;color:#ffe45e;font-size:24px}
+  #modeGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:12px 0}
   @media (max-width:640px){#modeGrid{grid-template-columns:repeat(2,1fr)}}
   #modeGrid button{padding:20px 6px;font-size:19px;border-radius:14px;line-height:1.35}
   #modeGrid button .ic{display:block;font-size:28px}
@@ -111,7 +120,7 @@
   @media (max-height:500px) and (orientation:landscape){
     #modeGrid button{padding:10px 4px;font-size:16px}
     #modeGrid button .ic{font-size:20px}
-    #stage{width:min(100%,calc((100dvh - 150px)*432/304))}
+    #stage{width:min(100%,calc((100dvh - 150px)*var(--courtW,432)/304))}
   }
 
 
@@ -120,7 +129,7 @@
     align-items:center;justify-content:center;padding:12px}
   #readyOverlay.open{display:flex}
   #readyOverlay .box{background:rgba(13,44,73,.96);border:2px solid #ffd83d;border-radius:16px;
-    padding:18px;width:min(360px,92%);text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.45)}
+    padding:16px;width:min(520px,96%);max-height:96%;overflow:auto;text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.45)}
   #readyTitle{font-size:23px;font-weight:900;margin:0 0 8px;color:#ffe45e}
   #readySub{font-size:15px;line-height:1.65;margin:0 0 10px;white-space:pre-line}
   #readyPlayers{display:flex;gap:8px;justify-content:center;margin:8px 0 14px}
@@ -131,6 +140,23 @@
   #readyOverlay .altRow{display:flex;gap:8px;margin-top:10px}
   #readyOverlay .altRow button{flex:1;padding:11px 4px;font-size:15px}
 
+  /* V3.9 slot controls in ready panel */
+  #slotCtl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0;text-align:left}
+  #slotCtl .slot{background:rgba(255,255,255,.09);border-radius:10px;padding:8px;font-size:13px}
+  #slotCtl .slot b{display:block;font-size:14px;margin-bottom:4px}
+  #slotCtl select{width:100%;padding:7px;font-size:14px}
+  #btnSwitchTeam{width:100%;padding:11px;font-size:16px;margin-top:8px}
+  /* V3.9 join dialog */
+  #joinDialog{display:none;position:fixed;inset:0;z-index:60;background:rgba(6,24,44,.78);
+    align-items:center;justify-content:center;padding:14px}
+  #joinDialog.open{display:flex}
+  #joinDialog .box{background:#0d2c49;border:2px solid #ffd83d;border-radius:16px;padding:20px;
+    width:min(360px,94%);text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.5)}
+  #joinDialog h2{margin:0 0 14px;color:#ffe45e}
+  #joinDialog label{display:block;text-align:left;font-size:15px;margin:10px 0 4px}
+  #joinDialog input{width:100%;font-size:20px;padding:12px;text-align:center}
+  #joinDialog .altRow{display:flex;gap:8px;margin-top:16px}
+  #joinDialog .altRow button{flex:1;padding:14px 4px;font-size:17px}
   /* YouTube music player */
   #ytBox{margin-top:10px}
   #ytFrameWrap{position:relative;width:min(100%,480px);aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;display:none}
@@ -176,6 +202,8 @@
         <h2 id="readyTitle">快速配對中…</h2>
         <p id="readySub">正在尋找對手，請稍候</p>
         <div id="readyPlayers"></div>
+        <div id="slotCtl"></div>
+        <button id="btnSwitchTeam" class="alt" type="button" style="display:none">🔀 切換隊伍</button>
         <button id="btnReadyBig" type="button">✅ 準備好了</button>
         <div class="altRow">
           <button id="btnReadyRequeue" class="alt" type="button" style="display:none">⚡ 重新配對</button>
@@ -192,6 +220,10 @@
   </div>
   <div id="status"></div>
 
+  <button id="btnStartGame" type="button">🎮 開始遊戲</button>
+  <div id="modeDialog" role="dialog" aria-modal="true" aria-labelledby="modeTitle">
+   <div class="box">
+    <h2 id="modeTitle">🎮 選擇模式</h2>
   <div id="modeGrid">
     <button data-mode="ai"><span class="ic">🤖</span>單人打電腦</button>
     <button data-mode="local"><span class="ic">👥</span>同機雙人</button>
@@ -201,19 +233,22 @@
     <button data-mode="practice"><span class="ic">🎯</span>練習模式</button>
     <button data-mode="aivai"><span class="ic">👀</span>觀戰</button>
   </div>
+    <button id="btnModeCancel" class="ghost" type="button" style="width:100%;padding:13px;font-size:16px">取消</button>
+   </div>
+  </div>
 
   <div class="drawer" id="onlineDrawer">
 <div class="panel" id="onlinePanel">
     <h2>好友連線 / 快速配對</h2>
     <div class="row">
       <label>暱稱（必填） <input id="nick" maxlength="12" placeholder="你的名字" style="width:130px" required></label>
-      <label>房間密碼 <input id="roomPassword" maxlength="20" placeholder="例如 123" style="width:120px"></label>
+      <label>數字房碼 <input id="roomCode" maxlength="8" inputmode="numeric" pattern="[0-9]*" placeholder="例如 123" style="width:110px"></label>
+      <span class="small">開房自己設一組數字（留空自動產生），朋友打同組數字加入</span>
     </div>
     <div class="row">
       <button id="btnCreate">開 2 人房間</button>
       <button id="btnCreate4" class="alt">開 4 人 PK 房間</button>
-      <label>房碼 <input id="roomCode" maxlength="6" placeholder="ABC123" style="width:110px;text-transform:uppercase"></label>
-      <button id="btnJoin" class="alt">加入（密碼同上）</button>
+      <button id="btnJoin" class="alt">➕ 加入房間</button>
       <button id="btnSpectate" class="ghost">觀戰加入</button>
     </div>
     <div class="row">
@@ -325,6 +360,20 @@
 </div>
 
 
+<div id="joinDialog" role="dialog" aria-modal="true" aria-labelledby="joinTitle">
+  <div class="box">
+    <h2 id="joinTitle">➕ 加入房間</h2>
+    <label for="joinNick">暱稱（必填）</label>
+    <input id="joinNick" maxlength="12" placeholder="你的名字" autocomplete="nickname">
+    <label for="joinCode">數字房碼</label>
+    <input id="joinCode" maxlength="8" inputmode="numeric" pattern="[0-9]*" placeholder="例如 123">
+    <div class="altRow">
+      <button id="btnJoinConfirm" type="button">✅ 確認加入</button>
+      <button id="btnJoinCancel" class="ghost" type="button">取消</button>
+    </div>
+    <div class="altRow"><button id="btnJoinSpectate" class="ghost" type="button">👀 觀戰加入</button></div>
+  </div>
+</div>
 <button id="btnExitFs" type="button">✕ 退出全螢幕</button>
 <div id="rotateOverlay"><div class="ico">📱</div><div>請將手機轉橫向</div></div>
 

@@ -27,7 +27,8 @@
        b.punch ? [b.punch.x, b.punch.y, b.punch.r] : 0],
       s.players.map(p => [p.side, p.x, p.y, p.vy, p.state, p.frame, p.delay,
         p.armDir, p.moving || 0, p.divingDir, p.lying, p.boldness, p.standby,
-        p.isAI ? 1 : 0, p.difficulty, p.collision ? 1 : 0, p.facing, p.slot || 0]),
+        p.isAI ? 1 : 0, p.difficulty, p.collision ? 1 : 0, p.facing, p.slot || 0, p.active === false ? 0 : 1]),
+      s.playerCount || s.players.length, s.courtW || (s.players.length === 4 ? 576 : 432),
     ];
   }
   function decodeState(a) {
@@ -41,10 +42,12 @@
         rotation: b[5], prevX: b[6], prevY: b[7], prev2X: b[8], prev2Y: b[9],
         isPowerHit: !!b[10],
         punch: b[11] ? { x: b[11][0], y: b[11][1], r: b[11][2] } : null },
+      playerCount: a[17] || a[16].length, courtW: a[18] || (a[16].length === 4 ? 576 : 432),
       players: a[16].map(p => ({ side: p[0], x: p[1], y: p[2], vy: p[3],
         state: p[4], frame: p[5], delay: p[6], armDir: p[7], moving: p[8],
         divingDir: p[9], lying: p[10], boldness: p[11], standby: p[12],
-        isAI: !!p[13], difficulty: p[14], collision: !!p[15], facing: p[16], slot: p[17] || 0 })),
+        isAI: !!p[13], difficulty: p[14], collision: !!p[15], facing: p[16], slot: p[17] || 0,
+        active: p[18] !== 0 })),
     };
   }
   /* render snapshot (what render.js consumes) from a full state */
@@ -58,8 +61,8 @@
         fineRotation: b.fineRotation, prevX: b.prevX, prevY: b.prevY,
         prev2X: b.prev2X, prev2Y: b.prev2Y, isPowerHit: b.isPowerHit,
         punch: b.punch ? Object.assign({}, b.punch) : null },
-      playerCount: s.playerCount || s.players.length,
-      players: s.players.map(p => ({ side: p.side, slot: p.slot || 0, x: p.x, y: p.y, vy: p.vy, state: p.state,
+      playerCount: s.playerCount || s.players.length, courtW: s.courtW || (s.players.length === 4 ? 576 : 432),
+      players: s.players.map(p => ({ side: p.side, slot: p.slot || 0, active: p.active !== false, x: p.x, y: p.y, vy: p.vy, state: p.state,
         frame: p.frame, facing: p.facing, moving: p.moving || 0,
         divingDir: p.divingDir, boldness: p.boldness })),
     };
@@ -73,7 +76,7 @@
       this.lastAuthFrame = -1; this.corrections = [];
     }
     reset(state) {
-      this.game = new this.Game({ winScore: state.winScore, fps: state.fps });
+      this.game = new this.Game({ winScore: state.winScore, fps: state.fps, playerCount: state.playerCount, courtW: state.courtW });
       this.game.restore(state);
       this.inputs.clear();
       this.lastAuthFrame = state.frame;

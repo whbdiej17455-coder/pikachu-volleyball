@@ -49,7 +49,7 @@
       side, slot: slot || 0, x: side === 0 ? 36 : 396, y: C.GROUND_Y, vy: 0,
       state: 0, frame: 0, delay: 0, armDir: 1, moving: 0,
       divingDir: side === 0 ? 1 : -1, lying: 0,
-      boldness: 0, standby: 0, isAI: false, difficulty: 'normal',
+      boldness: 0, standby: 0, isAI: false, difficulty: 'normal', active: true,
       collision: false, facing: side === 0 ? 1 : -1,
     };
   }
@@ -62,10 +62,15 @@
       this.seed = (opts.seed != null ? opts.seed : 1) >>> 0;
       this.rng = makeRng(this.seed);
       this.playerCount = opts.playerCount === 4 ? 4 : 2;
+      // V3.9: 4P court is longer (576 wide, net centred) so two players
+      // cannot cover the whole side by standing still; 2P stays 432.
+      this.courtW = opts.courtW || (this.playerCount === 4 ? 576 : 432);
+      this.netX = this.courtW / 2;
       this.players = this.playerCount === 4
         ? [newPlayer(0, 0), newPlayer(0, 1), newPlayer(1, 0), newPlayer(1, 1)]
         : [newPlayer(0, 0), newPlayer(1, 0)];
       if (opts.ai) opts.ai.forEach((d, i) => { if (d) { this.players[i].isAI = true; this.players[i].difficulty = d; } });
+      if (opts.active) opts.active.forEach((a, i) => { if (this.players[i]) this.players[i].active = a !== false; });
       this.ball = { x: 56, y: 0, vx: 0, vy: 1, fineRotation: 0, rotation: 0,
                     prevX: 56, prevY: 0, prev2X: 56, prev2Y: 0, isPowerHit: false, punch: null };
       this.scores = [0, 0];
@@ -86,11 +91,11 @@
 
     newRound(server, first) {
       this.server = server;
-      const starts = this.playerCount === 4 ? [64, 148, 284, 368] : [36, 396];
+      const starts = this.playerCount === 4 ? [72, 204, 372, 504] : [36, 396];
       this.players.forEach((p, i) => {
         p.x = starts[i]; p.y = C.GROUND_Y; p.vy = 0;
         p.state = 0; p.frame = 0; p.delay = 0; p.collision = false;
-        p.facing = i === 0 ? 1 : -1;
+        p.facing = p.side === 0 ? 1 : -1;
         // quirk: divingDir / lying intentionally NOT reset (spec 4.2)
         if (p.isAI) {
           const d = DIFFICULTY[p.difficulty] || DIFFICULTY.normal;
@@ -99,7 +104,7 @@
         }
       });
       const b = this.ball;
-      b.x = server === 0 ? 56 : 376; b.y = 0; b.vx = 0; b.vy = 1;
+      b.x = server === 0 ? 56 : this.courtW - 56; b.y = 0; b.vx = 0; b.vy = 1;
       b.prevX = b.prev2X = b.x; b.prevY = b.prev2Y = b.y;
       b.isPowerHit = false; b.punch = null; b.fineRotation = 0; b.rotation = 0;
       this.rallyHits = 0;
@@ -122,13 +127,13 @@
       else if (b.fineRotation > 50) b.fineRotation -= 50;
       b.rotation = trunc(b.fineRotation / 10);
       // walls (quirk: left x<20, right x>432 asymmetric)
-      if (b.x + b.vx < 20 || b.x + b.vx > 432) b.vx = -b.vx;
+      if (b.x + b.vx < 20 || b.x + b.vx > this.courtW) b.vx = -b.vx;
       // ceiling
       if (b.y + b.vy < 0) b.vy = 1;
       // net pillar, judged on current position
-      if (Math.abs(b.x - C.NET_X) < C.NET_HALF_W && b.y > C.NET_TOP) {
+      if (Math.abs(b.x - this.netX) < C.NET_HALF_W && b.y > C.NET_TOP) {
         if (b.y <= C.NET_TOP_BOTTOM) { if (b.vy > 0) b.vy = -b.vy; }
-        else b.vx = (b.x < C.NET_X ? -1 : 1) * Math.abs(b.vx);
+        else b.vx = (b.x < this.netX ? -1 : 1) * Math.abs(b.vx);
       }
       // ground (quirk: x does not move this frame)
       if (b.y + b.vy > C.BALL_GROUND_Y) {
@@ -143,11 +148,11 @@
     expectedLandingX() {
       const b = Object.assign({}, this.ball);
       for (let i = 0; i < 1000; i++) {
-        if (b.x + b.vx < 20 || b.x + b.vx > 432) b.vx = -b.vx;
+        if (b.x + b.vx < 20 || b.x + b.vx > this.courtW) b.vx = -b.vx;
         if (b.y + b.vy < 0) b.vy = 1;
-        if (Math.abs(b.x - C.NET_X) < C.NET_HALF_W && b.y > C.NET_TOP) {
+        if (Math.abs(b.x - this.netX) < C.NET_HALF_W && b.y > C.NET_TOP) {
           if (b.y <= C.NET_TOP_BOTTOM) { if (b.vy > 0) b.vy = -b.vy; }
-          else b.vx = (b.x < C.NET_X ? -1 : 1) * Math.abs(b.vx);
+          else b.vx = (b.x < this.netX ? -1 : 1) * Math.abs(b.vx);
         }
         if (b.y + b.vy > C.BALL_GROUND_Y) return b.x;
         b.y += b.vy; b.x += b.vx; b.vy += 1;
@@ -159,14 +164,14 @@
     aiInput(p) {
       const inp = { x: 0, y: 0, p: 0 };
       const b = this.ball;
-      const opps = this.players.filter(q => q.side !== p.side);
+      const opps = this.players.filter(q => q.side !== p.side && q.active !== false);
       const opp = opps.reduce((a, q) => Math.abs(q.x - b.x) < Math.abs(a.x - b.x) ? q : a, opps[0]);
       const diff = DIFFICULTY[p.difficulty] || DIFFICULTY.normal;
       const bold = p.boldness;
       const landing = this.expectedLandingX();
-      const mySideLanding = p.side === 0 ? landing < C.NET_X : landing >= C.NET_X;
-      const ballMySide = p.side === 0 ? b.x < C.NET_X : b.x >= C.NET_X;
-      const mid = p.side === 0 ? 108 : 324;
+      const mySideLanding = p.side === 0 ? landing < this.netX : landing >= this.netX;
+      const ballMySide = p.side === 0 ? b.x < this.netX : b.x >= this.netX;
+      const mid = p.side === 0 ? this.netX / 2 : this.netX + this.netX / 2;
 
       if (p.state === 1 || p.state === 2) {
         // airborne: chase ball horizontally; kill decision
@@ -187,8 +192,8 @@
       // 2v2 coordination: teammate closer to the landing spot takes it,
       // this player covers home position instead of both chasing.
       if (this.playerCount === 4) {
-        const mate = this.players.find(q => q !== p && q.side === p.side);
-        const home = p.side === 0 ? (p.slot === 0 ? 72 : 152) : (p.slot === 0 ? 280 : 360);
+        const mate = this.players.find(q => q !== p && q.side === p.side && q.active !== false);
+        const home = p.side === 0 ? (p.slot === 0 ? 84 : 204) : (p.slot === 0 ? 372 : 492);
         if (mate && mySideLanding && Math.abs(landing - mate.x) + 24 < Math.abs(landing - p.x)
             && Math.abs(b.x - p.x) > 56) {
           if (Math.abs(home - p.x) > 10) inp.x = home > p.x ? 1 : -1;
@@ -224,10 +229,10 @@
       const yOrder = this.rng.rand() % 2 === 0 ? [-1, 0, 1] : [1, 0, -1];
       for (const xd of [1, 0]) {
         for (const yd of yOrder) {
-          const vx = (b.x < C.NET_X ? 1 : -1) * (Math.abs(xd) + 1) * 10;
+          const vx = (b.x < this.netX ? 1 : -1) * (Math.abs(xd) + 1) * 10;
           const vy = Math.abs(b.vy) * yd * 2;
           const land = this.simulateSpikeLanding(b.x, b.y, vx, vy);
-          const oppSide = p.side === 0 ? land >= C.NET_X : land < C.NET_X;
+          const oppSide = p.side === 0 ? land >= this.netX : land < this.netX;
           if (oppSide && Math.abs(land - opp.x) > 64) return { x: xd, y: yd };
         }
       }
@@ -238,9 +243,9 @@
     simulateSpikeLanding(x, y, vx, vy) {
       const b = { x, y, vx, vy };
       for (let i = 0; i < 1000; i++) {
-        if (b.x + b.vx < 20 || b.x + b.vx > 432) b.vx = -b.vx;
+        if (b.x + b.vx < 20 || b.x + b.vx > this.courtW) b.vx = -b.vx;
         if (b.y + b.vy < 0) b.vy = 1;
-        if (Math.abs(b.x - C.NET_X) < C.NET_HALF_W && b.y > C.NET_TOP && b.y <= C.NET_TOP_BOTTOM && b.vy > 0) b.vy = -b.vy;
+        if (Math.abs(b.x - this.netX) < C.NET_HALF_W && b.y > C.NET_TOP && b.y <= C.NET_TOP_BOTTOM && b.vy > 0) b.vy = -b.vy;
         if (b.y + b.vy > C.BALL_GROUND_Y) return b.x;
         b.y += b.vy; b.x += b.vx; b.vy += 1;
       }
@@ -249,8 +254,8 @@
 
     // ---- player update ----
     stepPlayer(p, inp) {
-      const min = p.side === 0 ? C.P1_MIN : C.P2_MIN;
-      const max = p.side === 0 ? C.P1_MAX : C.P2_MAX;
+      const min = p.side === 0 ? 32 : this.netX + 32;
+      const max = p.side === 0 ? this.netX - 32 : this.courtW - 32;
       if (this.gameEnded && p.state === 0) {
         p.state = (this.winner === p.side) ? 5 : 6; p.frame = 0; p.delay = 0;
         if (p.state === 5) this.emit('pipi', { side: p.side });
@@ -328,7 +333,7 @@
         p.collision = true;
         this.rallyHits += 1;
         if (p.state === 2) {
-          b.vx = (b.x < C.NET_X ? 1 : -1) * (Math.abs(inp.x) + 1) * 10;
+          b.vx = (b.x < this.netX ? 1 : -1) * (Math.abs(inp.x) + 1) * 10;
           b.vy = Math.abs(b.vy) * inp.y * 2;
           b.isPowerHit = true;
           b.punch = { x: b.x, y: b.y, r: 20 };
@@ -394,15 +399,15 @@
     physicsFrame(inputs, scoring) {
       const grounded = this.stepBallWorld(this.ball);
       if (grounded && scoring) this.emit('ground', { x: this.ball.x });
-      const eff = this.players.map((p, i) => p.isAI ? this.aiInput(p) : inputs[i]);
-      this.players.forEach((p, i) => this.stepPlayer(p, eff[i]));
-      for (let i = 0; i < this.players.length; i++) { if (this.stepCollision(this.players[i], eff[i])) break; } // one hit per frame, teammates never double-hit
+      const eff = this.players.map((p, i) => (p.active !== false && p.isAI) ? this.aiInput(p) : inputs[i]);
+      this.players.forEach((p, i) => { if (p.active !== false) this.stepPlayer(p, eff[i]); });
+      for (let i = 0; i < this.players.length; i++) { if (this.players[i].active === false) continue; if (this.stepCollision(this.players[i], eff[i])) break; } // one hit per frame, teammates never double-hit
       if (this.ball.punch && this.ball.punch.r > 0) this.ball.punch.r -= 2;
       return grounded;
     }
 
     onGround() {
-      const scorer = this.ball.x < C.NET_X ? 1 : 0;
+      const scorer = this.ball.x < this.netX ? 1 : 0;
       this.lastScorer = scorer;
       if (this.practice) {
         this.emit('practicePoint', { scorer });
@@ -433,8 +438,8 @@
                 prev2X: this.ball.prev2X, prev2Y: this.ball.prev2Y,
                 isPowerHit: this.ball.isPowerHit,
                 punch: this.ball.punch ? Object.assign({}, this.ball.punch) : null },
-        playerCount: this.playerCount,
-        players: this.players.map(p => ({ side: p.side, slot: p.slot, x: p.x, y: p.y, vy: p.vy, state: p.state,
+        playerCount: this.playerCount, courtW: this.courtW,
+        players: this.players.map(p => ({ side: p.side, slot: p.slot, active: p.active !== false, x: p.x, y: p.y, vy: p.vy, state: p.state,
           frame: p.frame, facing: p.facing, moving: p.moving || 0, divingDir: p.divingDir, boldness: p.boldness })),
       };
     }
@@ -448,7 +453,7 @@
         server: this.server, winner: this.winner, gameEnded: this.gameEnded,
         lastScorer: this.lastScorer, rallyHits: this.rallyHits,
         rngState: this.rng.state, winScore: this.winScore, fps: this.fps,
-        practice: this.practice, playerCount: this.playerCount,
+        practice: this.practice, playerCount: this.playerCount, courtW: this.courtW,
         ball: Object.assign({}, this.ball,
           { punch: this.ball.punch ? Object.assign({}, this.ball.punch) : null }),
         players: this.players.map(p => Object.assign({}, p)),
@@ -461,6 +466,7 @@
       this.lastScorer = s.lastScorer; this.rallyHits = s.rallyHits;
       this.rng.state = s.rngState; this.winScore = s.winScore; this.fps = s.fps;
       this.practice = s.practice; this.playerCount = s.playerCount || s.players.length;
+      this.courtW = s.courtW || (this.playerCount === 4 ? 576 : 432); this.netX = this.courtW / 2;
       this.ball = Object.assign({}, s.ball,
         { punch: s.ball.punch ? Object.assign({}, s.ball.punch) : null });
       this.players = s.players.map(p => Object.assign({}, p));
