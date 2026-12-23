@@ -69,3 +69,8 @@ Railway 設定步驟：
 3. 存檔後 Railway 會自動重新部署；之後開網站先輸入密碼，朋友輸入一次即可（cookie 記住 30 天；伺服器重啟後需重新輸入）
 
 本機測試：`SITE_PASSWORD=你的密碼 npm start`
+
+## V3.2 手機全螢幕修正（iOS Safari）
+- iOS Safari 不支援元素 Fullscreen API 與方向鎖定，按「手機全螢幕」會自動切「偽全螢幕」滿版模式：隱藏標題/面板/聲明、畫面 100dvh 填滿置中（432:304）、鎖捲動、搖桿與跳躍/殺撲覆蓋、右上「✕ 退出全螢幕」。不再顯示「不支援瀏覽器」。
+- 直向顯示「請將手機轉橫向」提示，轉橫向自動填滿。支援 Fullscreen API 的瀏覽器（Android Chrome 等）仍用真全螢幕＋橫向鎖定。
+- PWA meta（apple-mobile-web-app-capable、viewport-fit=cover、theme-color）＋manifest：iPhone 用 Safari「分享 → 加入主畫面」，從主畫面圖示開啟即真全螢幕（無網址列），這是 iOS 唯一真全螢幕方式。

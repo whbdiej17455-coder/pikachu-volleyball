@@ -17,7 +17,8 @@ const RECONNECT_MS = +(process.env.RECONNECT_MS || 60000);
 const ROOM_IDLE_MS = +(process.env.ROOM_IDLE_MS || 10 * 60 * 1000);
 const ROOT = __dirname;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-               '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/plain; charset=utf-8' };
+               '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/plain; charset=utf-8',
+               '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png' };
 
 /* ---- Site password gate (V3.1) ----
    Password comes ONLY from the SITE_PASSWORD environment variable (set by

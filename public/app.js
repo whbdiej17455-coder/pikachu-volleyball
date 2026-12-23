@@ -478,16 +478,67 @@ $('btnPause').onclick = () => {
   if (mode === 'online') { paused = !paused; sendWs({ t: 'pause', paused }); }
   else { paused = !paused; setStatus(paused ? '暫停中' : '繼續'); }
 };
+/* Fullscreen: real API when available; iOS Safari has no element
+   Fullscreen API / orientation lock, so fall back to pseudo-fullscreen
+   (fixed 100dvh stage, scroll locked, exit button) instead of erroring. */
+let pseudoFs = false, savedScrollY = 0;
+function updatePortrait() {
+  document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth);
+}
+function enterFsLayout() {
+  savedScrollY = window.scrollY || 0;
+  document.documentElement.classList.add('fs-lock');
+  document.body.classList.add('fs');
+  updatePortrait();
+  if (!touchOn) { touchOn = true; applyTouchStyle(); }
+  window.scrollTo(0, 0);
+}
+function exitFsLayout() {
+  pseudoFs = false;
+  document.documentElement.classList.remove('fs-lock');
+  document.body.classList.remove('fs', 'portrait');
+  window.scrollTo(0, savedScrollY);
+}
 $('btnFs').onclick = async () => {
-  try {
-    await document.documentElement.requestFullscreen();
-    document.body.classList.add('fs');
-    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
-  } catch (e) { setStatus('此瀏覽器不支援全螢幕'); }
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (req) {
+    try {
+      const p = req.call(el);
+      if (p && p.then) await p;
+      enterFsLayout();
+      if (screen.orientation && screen.orientation.lock)
+        await screen.orientation.lock('landscape').catch(() => {});
+      return;
+    } catch (e) { /* fall through to pseudo-fullscreen */ }
+  }
+  pseudoFs = true;
+  enterFsLayout();
+  setStatus('已切換滿版模式（iPhone 請轉橫向；分享→加入主畫面可真全螢幕）');
+};
+$('btnExitFs').onclick = async () => {
+  if (document.fullscreenElement && document.exitFullscreen) {
+    try { await document.exitFullscreen(); } catch (e) {}
+  }
+  exitFsLayout();
 };
 document.addEventListener('fullscreenchange', () => {
-  if (!document.fullscreenElement) document.body.classList.remove('fs');
+  if (!document.fullscreenElement && !pseudoFs) exitFsLayout();
 });
+document.addEventListener('webkitfullscreenchange', () => {
+  if (!document.webkitFullscreenElement && !pseudoFs) exitFsLayout();
+});
+window.addEventListener('resize', updatePortrait);
+window.addEventListener('orientationchange', () => setTimeout(updatePortrait, 60));
+/* lock scroll / pull-to-refresh while in fullscreen layout */
+document.addEventListener('touchmove', (e) => {
+  if (document.body.classList.contains('fs')) e.preventDefault();
+}, { passive: false });
+/* already launched from home screen (standalone) = true fullscreen on iOS */
+if (window.navigator.standalone || (window.matchMedia &&
+    window.matchMedia('(display-mode: fullscreen)').matches)) {
+  const h = $('a2hsHint'); if (h) h.textContent = '📱 已從主畫面全螢幕開啟，按「手機全螢幕」填滿畫面並轉橫向遊玩。';
+}
 $('btnCreate').onclick = () => connectOnline(() => sendWs({ t: 'create', name: nick(), settings: onlineSettings() }));
 $('btnJoin').onclick = () => connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: nick() }));
 $('btnSpectate').onclick = () => connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: nick(), spectate: true }));

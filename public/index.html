@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>皮卡丘排球 V3.1（私人遊玩）</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="皮卡丘排球">
+<meta name="theme-color" content="#123a5e">
+<link rel="manifest" href="/public/manifest.webmanifest">
+<title>皮卡丘排球 V3.2（私人遊玩）</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;background:#123a5e;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;
@@ -47,10 +53,22 @@
     display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;touch-action:none;
     border:2px solid rgba(255,255,255,.55)}
   .tbtn:active{background:rgba(255,216,61,.65);color:#333}
-  body.fs{overflow:hidden}
-  body.fs #wrap{max-width:none;padding:0;height:100dvh;display:flex;align-items:center;justify-content:center}
+  /* fullscreen (real API) + pseudo-fullscreen fallback for iOS Safari */
+  html.fs-lock,body.fs{overflow:hidden;height:100%;overscroll-behavior:none;touch-action:none}
+  body.fs{position:fixed;inset:0;width:100vw;height:100dvh;background:#000}
+  body.fs #wrap{max-width:none;width:100vw;height:100dvh;padding:0;display:flex;align-items:center;justify-content:center;background:#000}
   body.fs h1,body.fs .sub,body.fs .panel,body.fs #hud,body.fs #status,body.fs #rotateHint{display:none}
-  body.fs #stage{width:min(100vw,calc(100dvh*432/304));height:min(100dvh,calc(100vw*304/432))}
+  body.fs #stage{width:min(100vw,calc(100dvh*432/304));height:min(100dvh,calc(100vw*304/432));flex:none}
+  #btnExitFs{display:none;position:fixed;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));
+    z-index:40;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.6);
+    border-radius:999px;padding:8px 14px;font-size:14px;font-weight:700}
+  body.fs #btnExitFs{display:block}
+  #rotateOverlay{display:none;position:fixed;inset:0;z-index:35;background:rgba(0,0,0,.72);
+    color:#ffe45e;font-size:22px;font-weight:800;text-align:center;align-items:center;justify-content:center;
+    flex-direction:column;gap:10px;pointer-events:none}
+  #rotateOverlay .ico{font-size:54px;animation:rot 1.6s ease-in-out infinite}
+  @keyframes rot{0%,100%{transform:rotate(0)}50%{transform:rotate(90deg)}}
+  body.fs.portrait #rotateOverlay{display:flex}
   @media (orientation:portrait){ #rotateHint{display:block} }
   #rotateHint{display:none;text-align:center;color:#ffe45e;font-size:14px;margin:4px}
   .small{font-size:12px;opacity:.8}
@@ -58,7 +76,7 @@
 </head>
 <body>
 <div id="wrap">
-  <h1>🏐 皮卡丘排球 V3.1</h1>
+  <h1>🏐 皮卡丘排球 V3.2</h1>
   <div class="sub">私人遊玩 · clean-room 重實作（程式繪製素材＋合成音效）· 非官方 · <a href="/logout" style="color:#ffe45e">登出</a></div>
   <div id="rotateHint">📱 手機建議橫向遊玩，並按「全螢幕」</div>
   <div id="stage"><canvas id="game" width="432" height="304"></canvas></div>
@@ -83,6 +101,7 @@
       <button id="btnFs">📱 手機全螢幕（橫向）</button>
       <a href="/public/anim-test.html"><button class="ghost" type="button">角色動畫測試頁</button></a>
     </div>
+    <div class="small" id="a2hsHint">📱 iPhone 全螢幕小技巧：Safari 下方「分享」→「加入主畫面」，之後從主畫面圖示開啟就是全螢幕（無網址列）。直接在 Safari 按「手機全螢幕」也會自動切滿版模式。</div>
     <div class="keys">
       1P：<kbd>D</kbd>左 <kbd>G</kbd>右 <kbd>R</kbd>跳 <kbd>V</kbd>下 <kbd>Z</kbd>殺球/飛撲 <kbd>F</kbd>下+右　
       2P：<kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> + <kbd>Enter</kbd>殺球/飛撲<br>
@@ -148,6 +167,9 @@
     </div>
   </div>
 </div>
+
+<button id="btnExitFs" type="button">✕ 退出全螢幕</button>
+<div id="rotateOverlay"><div class="ico">📱</div><div>請將手機轉橫向</div></div>
 
 <div id="touch">
   <div class="tgroup">
