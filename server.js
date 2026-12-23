@@ -135,14 +135,15 @@ function newCode() {
 }
 const send = (ws, obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 
-function makeRoom(settings) {
+function makeRoom(settings, password) {
+  const st = sanitizeSettings(settings);
   const room = {
     code: newCode(), createdAt: Date.now(), lastActivity: Date.now(),
-    settings: sanitizeSettings(settings),
-    players: [null, null],      // {ws, name, token, ready, input, powerPulse, online, disconnectedAt}
+    settings: st, password: String(password || '').slice(0, 20),
+    players: Array(st.playerCount).fill(null),
     spectators: new Set(),
-    game: null, timer: null, state: 'lobby', // lobby|playing|ended
-    rematch: [false, false], paused: false, readyTimer: null,
+    game: null, timer: null, state: 'lobby',
+    rematch: Array(st.playerCount).fill(false), paused: false, readyTimer: null,
   };
   rooms.set(room.code, room);
   return room;
@@ -152,12 +153,15 @@ function sanitizeSettings(s) {
   return {
     winScore: [1, 5, 10, 15, 21].includes(+s.winScore) ? +s.winScore : 15,
     fps: +s.fps === 30 ? 30 : 25,
+    playerCount: +s.playerCount === 4 ? 4 : 2,
+    aiDifficulty: ['easy','normal','hard','super'].includes(s.aiDifficulty) ? s.aiDifficulty : 'normal',
   };
 }
 function roomInfo(room) {
   return {
     code: room.code, state: room.state, settings: room.settings, paused: room.paused,
-    players: room.players.map(p => p ? { name: p.name, ready: p.ready, online: p.online } : null),
+    playerCount: room.settings.playerCount, hasPassword: !!room.password,
+    players: room.players.map(p => p ? { name: p.name, ready: p.ready, online: p.online, isAI: !!p.isAI } : null),
     rematch: room.rematch.slice(),
   };
 }
@@ -186,8 +190,10 @@ function armReadyTimer(room) {
 function startGame(room) {
   if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
   room.game = new Game({ winScore: room.settings.winScore, fps: room.settings.fps,
+                         playerCount: room.settings.playerCount,
+                         ai: room.players.map(pl => pl && pl.isAI ? room.settings.aiDifficulty : null),
                          seed: crypto.randomInt(1, 2 ** 31), server: 0 });
-  room.state = 'playing'; room.rematch = [false, false]; room.paused = false;
+  room.state = 'playing'; room.rematch = room.players.map(pl => !!(pl && pl.isAI)); room.paused = false;
   room.players.forEach(p => { if (p) { p.input = { x: 0, y: 0 }; p.powerPulse = 0; } });
   broadcast(room, { t: 'start', settings: room.settings, d: Net.encodeState(room.game.serialize()), hash: room.game.hash() });
   broadcastInfo(room);
@@ -225,7 +231,7 @@ function stopRoom(room) {
 setInterval(() => {
   const now = Date.now();
   for (const room of [...rooms.values()]) {
-    const anyOnline = room.players.some(p => p && p.online) || room.spectators.size > 0;
+    const anyOnline = room.players.some(p => p && p.online && !p.isAI) || room.spectators.size > 0;
     const allGoneLong = room.players.every(p => !p || (!p.online && now - (p.disconnectedAt || room.createdAt) > RECONNECT_MS));
     if ((!anyOnline && allGoneLong) || (room.state === 'lobby' && now - room.lastActivity > ROOM_IDLE_MS && !anyOnline)) {
       broadcast(room, { t: 'roomClosed', reason: 'expired' });
@@ -254,11 +260,34 @@ function joinRoom(ws, room, name, spectate) {
   ws._room = room; ws._side = slot;
   room.lastActivity = Date.now();
   send(ws, { t: 'joined', code: room.code, side: slot, token: player.token, room: roomInfo(room) });
+  room.players.forEach((p, i) => { if (p && i !== slot && !p.isAI)
+    send(p.ws, { t: 'playerJoined', side: slot, name: player.name, room: roomInfo(room) }); });
   broadcastInfo(room);
   armReadyTimer(room);
   return true;
 }
 
+function fillWithAI(room) {
+  let filled = 0;
+  room.players.forEach((p, i) => {
+    if (!p) {
+      room.players[i] = { ws: null, name: '電腦' + (i + 1), token: null, ready: true,
+        input: { x: 0, y: 0 }, powerPulse: 0, online: true, disconnectedAt: 0, isAI: true };
+      room.rematch[i] = true; filled++;
+    }
+  });
+  if (filled) {
+    broadcast(room, { t: 'aiFilled', filled, room: roomInfo(room) });
+    broadcastInfo(room); armReadyTimer(room);
+    if (room.state === 'lobby' && room.players.every(p => p && p.ready && p.online)) startGame(room);
+  }
+  return filled;
+}
+function validNick(ws, name) {
+  const n = String(name || '').trim().slice(0, 12);
+  if (!n) { send(ws, { t: 'error', code: 'nickRequired', message: '請先輸入暱稱（必填）' }); return null; }
+  return n;
+}
 const wss = new WebSocketServer({ server, verifyClient: (info, cb) => {
   if (isAuthed(info.req)) cb(true);
   else cb(false, 401, 'unauthorized');
@@ -273,29 +302,45 @@ wss.on('connection', ws => {
     const room = ws._room;
     switch (m.t) {
       case 'create': {
-        const r = makeRoom(m.settings);
-        joinRoom(ws, r, m.name, false);
+        const n = validNick(ws, m.name); if (!n) break;
+        const r = makeRoom(m.settings, m.password);
+        joinRoom(ws, r, n, false);
         break;
       }
       case 'join': {
+        const n = validNick(ws, m.name); if (!n) break;
         const r = rooms.get(String(m.code || '').toUpperCase().trim());
         if (!r) { send(ws, { t: 'error', code: 'roomNotFound', message: '房間不存在或已過期' }); break; }
-        joinRoom(ws, r, m.name, !!m.spectate);
+        if (r.password && String(m.password || '') !== r.password) {
+          send(ws, { t: 'error', code: 'badRoomPassword', message: '房間密碼錯誤，請確認後再加入' }); break;
+        }
+        if (!m.spectate && r.players.every(p => p)) {
+          send(ws, { t: 'error', code: 'roomFull', message: '房間已滿（' + r.settings.playerCount + ' 人），可改用觀戰加入' }); break;
+        }
+        joinRoom(ws, r, n, !!m.spectate);
+        break;
+      }
+      case 'fillAI': {
+        if (!room || ws._spectator || ws._side !== 0 || room.state !== 'lobby') break;
+        fillWithAI(room);
         break;
       }
       case 'quick': {
-        ws._name = String(m.name || '玩家').slice(0, 12);
-        ws._settings = m.settings;
+        const n = validNick(ws, m.name); if (!n) break;
+        ws._name = n;
+        ws._settings = sanitizeSettings(m.settings);
         // drop stale queue entries
         for (let i = queue.length - 1; i >= 0; i--) if (queue[i].readyState !== 1) queue.splice(i, 1);
-        const other = queue.find(q => q !== ws);
-        if (other) {
-          queue.splice(queue.indexOf(other), 1);
-          if (other._queueTimer) { clearTimeout(other._queueTimer); other._queueTimer = null; }
-          if (ws._queueTimer) { clearTimeout(ws._queueTimer); ws._queueTimer = null; }
-          const r = makeRoom(other._settings || m.settings);
-          joinRoom(other, r, other._name, false);
-          joinRoom(ws, r, ws._name, false);
+        const need = ws._settings.playerCount;
+        const waiting = queue.filter(q => q !== ws && q._settings && q._settings.playerCount === need);
+        if (waiting.length + 1 >= need) {
+          const group = waiting.slice(0, need - 1).concat([ws]);
+          group.forEach(q => {
+            const i = queue.indexOf(q); if (i >= 0) queue.splice(i, 1);
+            if (q._queueTimer) { clearTimeout(q._queueTimer); q._queueTimer = null; }
+          });
+          const r = makeRoom(group[0]._settings);
+          group.forEach(q => joinRoom(q, r, q._name, false));
           broadcast(r, { t: 'matched', code: r.code, room: roomInfo(r) });
           broadcastInfo(r);
         } else {
@@ -305,11 +350,22 @@ wss.on('connection', ws => {
             ws._queueTimer = setTimeout(() => {
               const i = queue.indexOf(ws); if (i >= 0) queue.splice(i, 1);
               ws._queueTimer = null;
-              send(ws, { t: 'queueTimeout', timeoutMs: QUEUE_TIMEOUT_MS });
+              if (ws._settings && ws._settings.playerCount === 4 && ws.readyState === 1) {
+                // 4P quick match: not enough humans in time -> fill with AI
+                const mates = queue.filter(q => q._settings && q._settings.playerCount === 4);
+                const group = [ws].concat(mates.slice(0, 3));
+                group.forEach(q => { const j = queue.indexOf(q); if (j >= 0) queue.splice(j, 1);
+                  if (q._queueTimer) { clearTimeout(q._queueTimer); q._queueTimer = null; } });
+                const r = makeRoom(ws._settings);
+                group.forEach(q => joinRoom(q, r, q._name, false));
+                fillWithAI(r);
+                broadcast(r, { t: 'matched', code: r.code, room: roomInfo(r), aiFilled: true });
+                broadcastInfo(r);
+              } else send(ws, { t: 'queueTimeout', timeoutMs: QUEUE_TIMEOUT_MS });
             }, QUEUE_TIMEOUT_MS);
             if (ws._queueTimer.unref) ws._queueTimer.unref();
           }
-          send(ws, { t: 'queued', waiting: queue.length, timeoutMs: QUEUE_TIMEOUT_MS });
+          send(ws, { t: 'queued', waiting: queue.filter(q => q._settings && q._settings.playerCount === need).length, need, timeoutMs: QUEUE_TIMEOUT_MS });
         }
         break;
       }
@@ -344,7 +400,9 @@ wss.on('connection', ws => {
       }
       case 'settings': {
         if (!room || ws._side !== 0 || room.state === 'playing') break;
-        room.settings = sanitizeSettings(m.settings);
+        const ns = sanitizeSettings(m.settings);
+        ns.playerCount = room.settings.playerCount; // room size fixed at creation
+        room.settings = ns;
         broadcastInfo(room);
         break;
       }
@@ -394,10 +452,10 @@ function detach(ws, explicit) {
   const p = room.players[ws._side];
   if (!p || p.ws !== ws) return;   // already replaced by reconnect
   if (explicit && room.state === 'lobby') {
-    const leftSide = ws._side;
+    const leftSide = ws._side, leftName = p.name;
     room.players[ws._side] = null;
     if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
-    room.players.forEach(p => { if (p) send(p.ws, { t: 'opponentLeftLobby', side: leftSide }); });
+    room.players.forEach(q => { if (q && !q.isAI) send(q.ws, { t: 'opponentLeftLobby', side: leftSide, name: leftName, room: roomInfo(room) }); });
     broadcastInfo(room);
     if (room.players.every(x => !x)) stopRoom(room);
     return;
@@ -415,5 +473,5 @@ setInterval(() => {
   });
 }, 15000).unref();
 
-server.listen(PORT, () => console.log('shige-beach-volleyball-v3.7 listening on ' + PORT));
+server.listen(PORT, () => console.log('shige-beach-volleyball-v3.8 listening on ' + PORT));
 module.exports = { server, rooms };

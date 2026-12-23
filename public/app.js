@@ -13,13 +13,13 @@ function bgOpts(o) { return Object.assign(o || {}, { background: settings.backgr
 const settings = Object.assign({
   winScore: 15, fps: 25, ai: 'normal', side: 0,
   music: true, sfx: true, volMusic: 35, volSfx: 70,
-  touchSize: 72, touchOpacity: 45, nick: '', background: 'youtube', stickVertical: true,
+  touchSize: 72, touchOpacity: 45, nick: '', background: 'factory', stickVertical: true,
   keys: { p1Left:'KeyD', p1Right:'KeyG', p1Up:'KeyR', p1Down:'KeyV', p1Power:'KeyZ', p1DownRight:'KeyF',
           p2Left:'ArrowLeft', p2Right:'ArrowRight', p2Up:'ArrowUp', p2Down:'ArrowDown', p2Power:'Enter' },
 }, JSON.parse(localStorage.getItem('pikaV3') || '{}'));
 function saveSettings() { localStorage.setItem('pikaV3', JSON.stringify(settings)); }
-/* V3.7: YouTube video background becomes the default once */
-if (!settings.bgV37) { settings.background = 'youtube'; settings.bgV37 = true; saveSettings(); }
+/* V3.8: factory tanker photo is the default background; migrate existing users once (YouTube/beach still selectable in settings) */
+if (!settings.bgV38) { settings.background = 'factory'; settings.bgV37 = true; settings.bgV38 = true; saveSettings(); }
 
 /* ---------- audio: WebAudio synthesis only ---------- */
 let AC = null, musicTimer = null, musicStep = 0;
@@ -90,7 +90,7 @@ function stepClouds() {
 
 /* ---------- input ---------- */
 const held = new Set();
-let powerPulse = [0, 0];
+let powerPulse = [0, 0, 0, 0];
 let capturingKey = null;
 const KEY_LABELS = { p1Left:'1P左', p1Right:'1P右', p1Up:'1P跳', p1Down:'1P下', p1Power:'1P殺/撲', p1DownRight:'1P下+右',
                      p2Left:'2P左', p2Right:'2P右', p2Up:'2P跳', p2Down:'2P下', p2Power:'2P殺/撲' };
@@ -234,28 +234,30 @@ let mode = 'menu';           // menu|ai|local|practice|aivai|replay|online
 let game = null, prevSnap = null, curSnap = null, paused = false;
 let menuSel = 0, menuIdle = 0, tick = 0;
 let replay = null, recording = null, lastLocalMode = 'ai';
-const MENU_ITEMS = ['單人打電腦', '同機雙人', '好友連線', '快速配對', '練習模式', 'AI 對 AI 觀戰', '設定'];
-const MENU_MODES = ['ai', 'local', 'online-create', 'quick', 'practice', 'aivai', 'settings'];
+const MENU_ITEMS = ['單人打電腦', '同機雙人', '好友連線', '快速配對', '4人 PK', '練習模式', 'AI 對 AI 觀戰', '設定'];
+const MENU_MODES = ['ai', 'local', 'online-create', 'quick', 'pk4', 'practice', 'aivai', 'settings'];
 
 function setStatus(s) { $('status').textContent = s; }
 function setHud() {
-  const names = { menu:'選單', ai:'單人打電腦', local:'同機雙人', practice:'練習', aivai:'AI 對 AI', replay:'回放', online:'連線對戰' };
+  const names = { menu:'選單', ai:'單人打電腦', local:'同機雙人', pk4:'4人 PK', practice:'練習', aivai:'AI 對 AI', replay:'回放', online:'連線對戰' };
   $('hudMode').textContent = names[mode] || mode;
   if (curSnap) $('hudScore').textContent = curSnap.scores[0] + ' - ' + curSnap.scores[1];
 }
 function startLocal(m) {
   mode = m; lastLocalMode = m; paused = false; menuIdle = 0; closePauseMenu();
-  const ai = [null, null];
+  const is4 = m === 'pk4';
+  const ai = is4 ? [null, settings.ai, settings.ai, settings.ai] : [null, null];
   if (m === 'ai' || m === 'practice') ai[1 - settings.side] = settings.ai;
   if (m === 'aivai') { ai[0] = settings.ai; ai[1] = settings.ai; }
   const seed = (Math.random() * 2 ** 31) >>> 0;
   game = new Game({ winScore: m === 'practice' ? 999 : settings.winScore, fps: settings.fps,
+                    playerCount: is4 ? 4 : 2,
                     practice: m === 'practice', ai, seed, server: m === 'ai' ? 1 - settings.side : 0 });
   recording = (m === 'ai' || m === 'local' || m === 'practice')
     ? { seed, winScore: game.winScore, fps: settings.fps, practice: game.practice, ai, inputs: [] } : null;
   prevSnap = curSnap = game.snapshot();
   startMusic(); sfx.confirm(); setHud();
-  setStatus(m === 'practice' ? '練習模式：觸地不計分，盡量把球打過網！' : '比賽開始！READY 後發球自動落下');
+  setStatus(m === 'practice' ? '練習模式：觸地不計分，盡量把球打過網！' : m === 'pk4' ? '4人 PK：你＋隊友電腦 vs 兩名電腦，紅色箭頭是你' : '比賽開始！READY 後發球自動落下');
 }
 function stopToMenu() {
   mode = 'menu'; game = null; curSnap = null; menuIdle = 0;
@@ -270,8 +272,8 @@ function menuKey(code) {
 function activateMenu(i) {
   const m = MENU_MODES[i];
   if (m === 'settings') { toggleDrawer('settingsDrawer', true); return; }
-  if (m === 'online-create') { toggleDrawer('onlineDrawer', true); connectOnline(() => sendWs({ t: 'create', name: nick(), settings: onlineSettings() })); return; }
-  if (m === 'quick') { connectOnline(() => sendWs({ t: 'quick', name: nick(), settings: onlineSettings() })); return; }
+  if (m === 'online-create') { toggleDrawer('onlineDrawer', true); return; }
+  if (m === 'quick') { startQuick(2); return; }
   startLocal(m);
 }
 canvas.addEventListener('pointerdown', e => {
@@ -279,8 +281,8 @@ canvas.addEventListener('pointerdown', e => {
   if (mode !== 'menu') return;
   const r = canvas.getBoundingClientRect();
   const y = (e.clientY - r.top) / r.height * 304;
-  const i = Math.round((y - 118) / 24);
-  if (i >= 0 && i < MENU_ITEMS.length && Math.abs(y - (118 + i * 24)) < 12) { menuSel = i; activateMenu(i); }
+  const i = Math.round((y - 104) / 22);
+  if (i >= 0 && i < MENU_ITEMS.length && Math.abs(y - (104 + i * 22)) < 11) { menuSel = i; activateMenu(i); }
 });
 
 function handleEvents(events) {
@@ -354,10 +356,10 @@ function frame(ts) {
         inputs = replay.inputs[replay.i++] || [{ x:0,y:0,p:0 }, { x:0,y:0,p:0 }];
         if (replay.i > replay.inputs.length) { setStatus('回放結束'); stopToMenu(); return; }
       } else {
-        inputs = [localInput(0), localInput(1)];
+        inputs = game.players.map((_, i) => localInput(i === 0 ? 0 : 1));
         if (recording) recording.inputs.push(inputs);
       }
-      powerPulse = [0, 0];
+      powerPulse = [0, 0, 0, 0];
       handleEvents(game.step(inputs));
       curSnap = game.snapshot();
     }
@@ -365,7 +367,7 @@ function frame(ts) {
   }
   const alpha = paused ? 1 : Math.min(1, acc / stepMs);
   drawScene(ctx, interpolate(prevSnap, curSnap, alpha),
-    bgOpts({ tick, clouds, markerSide: mode === 'ai' || mode === 'practice' ? settings.side : -1,
+    bgOpts({ tick, clouds, markerSide: mode === 'pk4' ? 0 : (mode === 'ai' || mode === 'practice' ? settings.side : -1),
       banner: paused ? '暫停中' : null }));
   setHud();
 }
@@ -385,8 +387,24 @@ const online = { ws: null, side: -1, code: null, token: null, fps: 25,
                  predictor: null, interp: new Net.Interpolator(70),
                  seq: 0, lastSentAt: 0, corrX: 0, corrY: 0,
                  queueing: false, roomState: null, lastRoom: null };
-function nick() { return $('nick').value.trim() || settings.nick || '玩家'; }
-function onlineSettings() { return { winScore: settings.winScore, fps: settings.fps }; }
+function nick() { return $('nick').value.trim(); }
+function requireNick() {
+  const n = nick();
+  if (!n) {
+    toggleDrawer('onlineDrawer', true);
+    setStatus('請先輸入暱稱（必填），朋友才看得到你是誰');
+    $('nick').focus(); $('nick').style.borderColor = '#ff6b6b';
+    return null;
+  }
+  $('nick').style.borderColor = '';
+  settings.nick = n; saveSettings();
+  return n;
+}
+function roomPassword() { return $('roomPassword').value.trim(); }
+function onlineSettings(playerCount) {
+  return { winScore: settings.winScore, fps: settings.fps,
+           playerCount: playerCount === 4 ? 4 : 2, aiDifficulty: settings.ai };
+}
 function sendWs(o) { if (online.ws && online.ws.readyState === 1) online.ws.send(JSON.stringify(o)); }
 function connectOnline(after) {
   audio();
@@ -425,22 +443,32 @@ function showReady(title, sub, opts) {
   $('readyOverlay').classList.add('open');
 }
 function hideReady() { $('readyOverlay').classList.remove('open'); }
+const SLOT_LABEL = ['左隊1', '左隊2', '右隊1', '右隊2'];
+function slotLabel(i, n) { return n === 4 ? SLOT_LABEL[i] : (i + 1) + 'P'; }
 function renderReadyPlayers(room) {
+  const box = $('readyPlayers'); box.innerHTML = '';
   room.players.forEach((pl, i) => {
-    const el = $('readyP' + i);
-    el.textContent = (i + 1) + 'P ' + (pl
-      ? pl.name + (!pl.online ? '（離線）' : pl.ready ? ' ✓ 已準備' : ' …未準備')
+    const el = document.createElement('span');
+    el.textContent = slotLabel(i, room.players.length) + ' ' + (pl
+      ? pl.name + (pl.isAI ? ' 🤖' : '') + (!pl.online ? '（離線）' : pl.ready ? ' ✓' : ' …')
       : '等待加入…');
     el.classList.toggle('done', !!(pl && pl.ready && pl.online));
+    box.appendChild(el);
   });
+  const pres = $('presenceList');
+  if (pres) pres.textContent = '房間成員：' + room.players.map((pl, i) =>
+    slotLabel(i, room.players.length) + ' ' + (pl ? pl.name + (pl.isAI ? '🤖' : '') +
+      (!pl.online ? '（離線）' : pl.ready ? '（已準備）' : '（未準備）') : '等待加入…')).join('　');
 }
-function startQuick() {
+function startQuick(playerCount) {
+  const n = requireNick(); if (!n) return;
   audio();
-  online.queueing = true;
-  showReady('⚡ 快速配對中…', '正在尋找對手，請稍候\n配到對手後會在這裡顯示「準備好了」',
-    { readyDisabled: true, readyText: '⏳ 等待對手…', cancelText: '取消配對' });
-  renderReadyPlayers({ players: [null, null] });
-  connectOnline(() => sendWs({ t: 'quick', name: nick(), settings: onlineSettings() }));
+  online.queueing = true; online.quickCount = playerCount === 4 ? 4 : 2;
+  showReady('⚡ 快速配對中…', '正在尋找' + (online.quickCount === 4 ? '隊友與對手（4人 PK，不足補電腦）' : '對手') +
+    '，請稍候\n配到後會在這裡顯示「準備好了」',
+    { readyDisabled: true, readyText: '⏳ 等待中…', cancelText: '取消配對' });
+  renderReadyPlayers({ players: Array(online.quickCount).fill(null) });
+  connectOnline(() => sendWs({ t: 'quick', name: n, settings: onlineSettings(online.quickCount) }));
 }
 function onWs(m) {
   if (m.t === 'pong') {
@@ -460,6 +488,12 @@ function onWs(m) {
     setStatus(m.t === 'rejoined' ? '已重連，局勢保留！' : '已加入房間 ' + m.code + '，等雙方按「準備好了」');
     updateRoomInfo(m.room); setHud();
     if (online.spectator || (m.room && m.room.state !== 'lobby')) hideReady();
+  } else if (m.t === 'playerJoined') {
+    setStatus('👋 ' + m.name + ' 加入了房間（' + slotLabel(m.side, m.room.players.length) + '）');
+    updateRoomInfo(m.room);
+  } else if (m.t === 'aiFilled') {
+    setStatus('🤖 已補 ' + m.filled + ' 名電腦，人齊了，按「準備好了」開局');
+    updateRoomInfo(m.room);
   } else if (m.t === 'room') {
     updateRoomInfo(m.room);
   } else if (m.t === 'matched') {
@@ -486,7 +520,7 @@ function onWs(m) {
       { requeue: true });
     if (online.lastRoom) renderReadyPlayers(online.lastRoom);
   } else if (m.t === 'opponentLeftLobby') {
-    setStatus('⚠️ 對手已離開房間');
+    setStatus('⚠️ ' + (m.name || '對手') + ' 已離開房間'); if (m.room) updateRoomInfo(m.room);
     showReady('⚠️ 對手已離開', '對手在開局前離開了\n可以重新快速配對，或留在房間等朋友加入（房碼 ' + (online.code || '') + '）',
       { readyDisabled: true, readyText: '等待新對手…', requeue: true, cancelText: '離開房間' });
     if (online.lastRoom) renderReadyPlayers(online.lastRoom);
@@ -525,32 +559,34 @@ function updateRoomInfo(room) {
   if (!room) return;
   online.lastRoom = room; online.roomState = room.state;
   online.names = room.players.map(p => p ? p.name : null);
+  const fillBtn = $('btnFillAI');
+  if (fillBtn) fillBtn.disabled = !(room.state === 'lobby' && online.side === 0 && room.players.some(p => !p));
   if (room.state === 'lobby' && !online.spectator && online.side >= 0) {
     renderReadyPlayers(room);
     const me = room.players[online.side];
-    const opp = room.players[1 - online.side];
+    const others = room.players.filter((p, i) => i !== online.side);
+    const joined = others.filter(Boolean);
+    const allIn = room.players.every(Boolean);
+    const allReady = allIn && room.players.every(p => p.ready && p.online);
     $('btnReady').disabled = !me || me.ready;
     $('btnReady').textContent = me && me.ready ? '✓ 已準備' : '準備好了';
-    if (!opp) {
-      showReady('🏠 等待對手加入', '房碼：' + room.code + '\n把房碼或邀請連結給朋友\n對手加入後雙方按「準備好了」開局',
+    const list = room.players.map((p, i) => slotLabel(i, room.players.length) + ' ' +
+      (p ? p.name + (p.isAI ? '🤖' : '') + (p.ready ? ' ✓' : ' …') : '等待加入…')).join('\n');
+    if (allReady) {
+      showReady('🚀 全員準備好了', list + '\n比賽即將開始…',
+        { readyDisabled: true, readyDone: true, readyText: '✓ 全員已準備', cancelText: '離開房間' });
+    } else if (!allIn) {
+      showReady('🏠 等待朋友加入', '房碼：' + room.code + (room.hasPassword ? '（需房間密碼）' : '') +
+        '\n' + list + '\n人數不足時房主可按「補電腦」',
         { readyDisabled: !!(me && me.ready), readyDone: !!(me && me.ready),
-          readyText: me && me.ready ? '✓ 你已準備，等待對手加入…' : '✅ 準備好了',
+          readyText: me && me.ready ? '✓ 你已準備，等待朋友加入…' : '✅ 準備好了',
           cancelText: '離開房間' });
-    } else if (!opp.online) {
-      showReady('⚠️ 對手離線', '等待對手重連中…\n等不到可以重新配對',
-        { readyDisabled: true, readyText: '等待對手…', requeue: true, cancelText: '離開房間' });
-    } else if (me && me.ready && !opp.ready) {
-      showReady('⏳ 等待對手準備', '你已準備好 ✓\n對手 ' + opp.name + ' 還沒按準備，請稍候',
-        { readyDisabled: true, readyDone: true, readyText: '✓ 你已準備，等待對手…',
+    } else if (me && me.ready) {
+      showReady('⏳ 等待其他人準備', list,
+        { readyDisabled: true, readyDone: true, readyText: '✓ 你已準備，等待其他人…',
           requeue: true, cancelText: '離開房間' });
-    } else if (opp.ready && !(me && me.ready)) {
-      showReady('🎉 對手已準備！', '對手 ' + opp.name + ' 已準備好 ✓\n就等你按「準備好了」開局！',
-        { cancelText: '離開房間' });
-    } else if (me && me.ready && opp.ready) {
-      showReady('🚀 雙方都準備好了', '比賽即將開始…',
-        { readyDisabled: true, readyDone: true, readyText: '✓ 雙方已準備', cancelText: '離開房間' });
     } else {
-      showReady('🎉 對手已加入！', '對手：' + opp.name + '\n雙方都按「準備好了」就開局',
+      showReady('🎉 人齊了！', list + '\n全員按「準備好了」就開局',
         { cancelText: '離開房間' });
     }
     renderReadyPlayers(room);
@@ -558,9 +594,9 @@ function updateRoomInfo(room) {
     hideReady();
   }
   $('roomInfo').textContent = room.players.map((p, i) =>
-    (i + 1) + 'P ' + (p ? p.name + (p.online ? '' : '（離線）') + (p.ready ? ' ✓準備' : '') : '等待加入…')).join('　') +
-    '　勝分 ' + room.settings.winScore + ' / ' + room.settings.fps + 'FPS' +
-    (room.rematch.some(Boolean) ? '　重賽同意：' + room.rematch.map(x => x ? '✓' : '…').join('/') : '');
+    slotLabel(i, room.players.length) + ' ' + (p ? p.name + (p.isAI ? '🤖' : '') +
+      (p.online ? '' : '（離線）') + (p.ready ? ' ✓準備' : '') : '等待加入…')).join('　') +
+    '　勝分 ' + room.settings.winScore + ' / ' + room.settings.fps + 'FPS';
 }
 function myOnlineInput() {
   // either key set controls you online (original P2P behaviour)
@@ -724,10 +760,13 @@ if (window.navigator.standalone || (window.matchMedia &&
     window.matchMedia('(display-mode: fullscreen)').matches)) {
   const h = $('a2hsHint'); if (h) h.textContent = '📱 已從主畫面全螢幕開啟，按「手機全螢幕」填滿畫面並轉橫向遊玩。';
 }
-$('btnCreate').onclick = () => connectOnline(() => sendWs({ t: 'create', name: nick(), settings: onlineSettings() }));
-$('btnJoin').onclick = () => connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: nick() }));
-$('btnSpectate').onclick = () => connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: nick(), spectate: true }));
-$('btnQuick').onclick = startQuick;
+$('btnCreate').onclick = () => { const n = requireNick(); if (n) connectOnline(() => sendWs({ t: 'create', name: n, password: roomPassword(), settings: onlineSettings(2) })); };
+$('btnCreate4').onclick = () => { const n = requireNick(); if (n) connectOnline(() => sendWs({ t: 'create', name: n, password: roomPassword(), settings: onlineSettings(4) })); };
+$('btnFillAI').onclick = () => sendWs({ t: 'fillAI' });
+$('btnQuick4').onclick = () => startQuick(4);
+$('btnJoin').onclick = () => { const n = requireNick(); if (n) connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: n, password: roomPassword() })); };
+$('btnSpectate').onclick = () => { const n = requireNick(); if (n) connectOnline(() => sendWs({ t: 'join', code: $('roomCode').value, name: n, password: roomPassword(), spectate: true })); };
+$('btnQuick').onclick = () => startQuick(2);
 function pressReady() {
   sfx.confirm();
   sendWs({ t: 'ready', ready: true });
@@ -746,7 +785,7 @@ $('btnReadyCancel').onclick = () => {
 $('btnReadyRequeue').onclick = () => {
   if (online.code) { sendWs({ t: 'leave' }); online.code = null; online.token = null; online.side = -1;
     sessionStorage.removeItem('pikaV3Room'); }
-  startQuick();
+  startQuick(online.quickCount || 2);
 };
 $('btnRematch').onclick = () => { sendWs({ t: 'rematch', agree: true }); setStatus('已同意再來一局，等待對手同意…'); };
 $('btnLeave').onclick = () => leaveOnline();
@@ -763,7 +802,7 @@ function bindSettings() {
   $('setMusic').checked = settings.music; $('setSfx').checked = settings.sfx;
   $('volMusic').value = settings.volMusic; $('volSfx').value = settings.volSfx;
   $('touchSize').value = settings.touchSize; $('touchOpacity').value = settings.touchOpacity;
-  $('nick').value = settings.nick || ''; $('setBg').value = settings.background || 'youtube';
+  $('nick').value = settings.nick || ''; $('setBg').value = settings.background || 'factory';
   $('setStickVertical').checked = settings.stickVertical !== false;
   const upd = () => {
     settings.winScore = +$('setWin').value; settings.fps = +$('setSpeed').value;
@@ -781,6 +820,7 @@ function bindSettings() {
     .forEach(id => $(id).addEventListener('change', upd));
 }
 bindSettings(); renderKeyBinds(); applyTouchStyle(); setHud();
+$('nick').addEventListener('input', e => { settings.nick = e.target.value.trim(); saveSettings(); });
 
 
 /* ---------- V3.4 simplified home + in-game pause menu ---------- */
@@ -831,7 +871,7 @@ $('pmLeave').onclick = () => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 $('btnFriend').onclick = () => { audio(); toggleDrawer('onlineDrawer'); };
-$('btnQuick2').onclick = startQuick;
+$('btnQuick2').onclick = () => startQuick(2);
 $('btnSettingsTop').onclick = () => { audio(); toggleDrawer('settingsDrawer'); };
 $('noticeLink').onclick = () => toggleDrawer('noticeDrawer');
 document.addEventListener('keydown', e => {
@@ -897,12 +937,12 @@ function setBgSound(on, silent) {
     if (on) { bgPlayer.unMute(); bgPlayer.setVolume(+($('bgVol').value || 70)); bgPlayer.playVideo(); }
     else bgPlayer.mute();
   }
-  /* avoid overlap with IVE music player */
+  /* avoid overlap with music player */
   if (ytPlayer && ytReady) {
     if (on) { ytPlayer.pauseVideo(); ytPlaying = false; $('ytMiniPlay').textContent = '▶'; }
     else if (!silent) { ytPlayer.playVideo(); ytPlaying = true; $('ytMiniPlay').textContent = '⏸'; }
   }
-  if (!silent) setStatus(on ? '背景音樂已開啟，IVE 音樂先暫停' : '背景已靜音，IVE 音樂恢復');
+  if (!silent) setStatus(on ? '背景音樂已開啟，古典音樂先暫停' : '背景已靜音，古典音樂恢復');
 }
 $('btnBgSound').onclick = () => { audio(); setBgSound(!bgSoundOn); };
 $('bgVol').addEventListener('input', e => {
@@ -911,7 +951,8 @@ $('bgVol').addEventListener('input', e => {
 
 /* ---------- YouTube music player (official iframe embed) ---------- */
 let ytPlayer = null, ytReady = false, ytPending = null;
-const YT_DEFAULT = 'https://www.youtube.com/playlist?list=PLPhtNKiHTFyrqcqn1itKo8EoPDw4L0PhQ'; // IVE official MV playlist
+const YT_DEFAULT = 'https://www.youtube.com/playlist?list=PLcGkkXtask_fpbK9YXSzlJC4f0nGms1mI'; // HalidonMusic classical playlist
+const YT_OLD_IVE = 'https://www.youtube.com/playlist?list=PLPhtNKiHTFyrqcqn1itKo8EoPDw4L0PhQ';
 function parseYouTube(url) {
   if (!url) return null;
   url = String(url).trim();
@@ -1000,7 +1041,11 @@ $('ytShuffle').onchange = e => {
 (function initYt() {
   const sh = localStorage.getItem('pikaV3YtShuffle');
   if (sh !== null) $('ytShuffle').checked = sh === '1';
-  const saved = localStorage.getItem('pikaV3Yt') || YT_DEFAULT;
+  let saved = localStorage.getItem('pikaV3Yt') || YT_DEFAULT;
+  if (saved === YT_OLD_IVE && !localStorage.getItem('pikaV3YtClassicalV38')) {
+    saved = YT_DEFAULT; localStorage.setItem('pikaV3Yt', saved);
+  }
+  localStorage.setItem('pikaV3YtClassicalV38', '1');
   if (parseYouTube(saved)) { $('ytUrl').value = saved; loadYouTube(saved, false); }
   applyBackground();
 })();

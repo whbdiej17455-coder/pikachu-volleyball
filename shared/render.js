@@ -250,7 +250,7 @@
   }
 
   function drawVideoCourt(ctx) {
-    // V3.7: YouTube video plays in an iframe BEHIND the canvas; canvas stays
+    // V3.8: YouTube video plays in an iframe BEHIND the canvas; canvas stays
     // transparent except a dim layer + court lines so ball/players stay clear.
     if (ctx.clearRect) ctx.clearRect(0, 0, 432, 304);
     rect(ctx, 0, 0, 432, 304, 'rgba(10,18,30,.34)');
@@ -303,7 +303,8 @@
       outlined(ctx, '得分！', 216, 66, 30, '#ffffff');
     }
     if (snap.phase === 'gameEnd' || snap.phase === 'ended') {
-      const w = opts.names && opts.names[snap.winner] ? opts.names[snap.winner] : (snap.winner === 0 ? '1P' : '2P');
+      const w = snap.players.length === 4 ? (snap.winner === 0 ? '左隊' : '右隊')
+        : (opts.names && opts.names[snap.winner] ? opts.names[snap.winner] : (snap.winner === 0 ? '1P' : '2P'));
       outlined(ctx, w + ' 獲勝！', 216, 60, 34, '#ffe45e');
       outlined(ctx, snap.scores[0] + ' - ' + snap.scores[1], 216, 96, 22, '#ffffff');
     }
@@ -321,10 +322,10 @@
     };
     drawScene(ctx, snap, { tick: opts.tick, clouds: opts.clouds, background: opts.background, bgImage: opts.bgImage });
     outlined(ctx, '師哥沙灘排球', 216, 44, 40, '#ffe45e');
-    outlined(ctx, 'VOLLEYBALL V3.7 · 私人遊玩', 216, 76, 15, '#ffffff');
-    const items = opts.items || ['單人打電腦', '同機雙人', '好友連線', '快速配對', '練習模式', 'AI 對 AI 觀戰', '設定'];
+    outlined(ctx, 'VOLLEYBALL V3.8 · 私人遊玩', 216, 76, 15, '#ffffff');
+    const items = opts.items || ['單人打電腦', '同機雙人', '好友連線', '快速配對', '4人 PK', '練習模式', 'AI 對 AI 觀戰', '設定'];
     items.forEach((it, i) => {
-      const y = 118 + i * 24;
+      const y = 104 + i * 22;
       const sel = i === (opts.selected || 0);
       if (sel) { rect(ctx, 146, y - 11, 140, 22, 'rgba(20,50,100,.75)'); outlined(ctx, '▶ ' + it, 216, y, 17, '#ffe45e'); }
       else outlined(ctx, it, 216, y, 16, '#ffffff');

@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="師哥沙灘排球">
 <meta name="theme-color" content="#123a5e">
 <link rel="manifest" href="/public/manifest.webmanifest">
-<title>師哥沙灘排球 V3.7（私人遊玩）</title>
+<title>師哥沙灘排球 V3.8（私人遊玩）</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;background:#123a5e;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;
@@ -19,16 +19,18 @@
   .sub{text-align:center;opacity:.85;font-size:13px;margin-bottom:8px}
   #stage{position:relative;width:min(100%,calc((100dvh - 40px)*432/304));margin:0 auto;aspect-ratio:432/304;background:#000}
   canvas#game{position:relative;z-index:2;width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none}
-  /* V3.7 YouTube video background: iframe behind canvas, never blocks play */
+  /* V3.8 YouTube video background: iframe behind canvas, never blocks play */
   #bgVideoWrap{position:absolute;inset:0;z-index:1;overflow:hidden;display:none;background:#000;pointer-events:none}
   #bgVideoWrap.on{display:block}
   #bgVideoWrap iframe{position:absolute;left:50%;top:50%;width:177.78%;height:177.78%;min-width:100%;min-height:100%;
     transform:translate(-50%,-50%);border:0;pointer-events:none}
-  #btnBgSound{display:none;position:absolute;left:8px;top:8px;z-index:15;background:rgba(0,0,0,.55);color:#fff;
+  #btnBgSound{display:none;background:rgba(0,0,0,.55);color:#fff;
     border:1px solid rgba(255,255,255,.65);border-radius:999px;padding:8px 13px;font-size:14px;font-weight:800}
   #btnBgSound.on{display:block}
   #btnBgSound.playing{background:rgba(46,204,113,.75)}
-  #hud{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:8px 0;font-size:14px}
+  #hud{display:none}
+  #status{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:45;background:rgba(6,24,44,.88);border-radius:999px;padding:7px 16px;pointer-events:none;max-width:92vw}
+  #status:empty{display:none}
   .pill{background:rgba(255,255,255,.14);border-radius:999px;padding:4px 12px}
   .panel{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:12px;margin:10px 0}
   .panel h2{font-size:16px;margin:0 0 8px}
@@ -79,7 +81,7 @@
   @keyframes rot{0%,100%{transform:rotate(0)}50%{transform:rotate(90deg)}}
   body.fs.portrait #rotateOverlay{display:flex}
   @media (orientation:portrait){ #rotateHint{display:block} }
-  #rotateHint{display:none;text-align:center;color:#ffe45e;font-size:14px;margin:4px}
+  #rotateHint{display:none!important}
   .small{font-size:12px;opacity:.8}
 
   /* V3.4 simplified home: mode buttons first, everything else in drawers */
@@ -87,11 +89,12 @@
   #topbar .title{font-size:19px;font-weight:800}
   #topbar .tools{display:flex;gap:6px}
   #topbar button{padding:8px 12px;font-size:14px}
-  #modeGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}
+  #modeGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}
+  @media (max-width:640px){#modeGrid{grid-template-columns:repeat(2,1fr)}}
   #modeGrid button{padding:20px 6px;font-size:19px;border-radius:14px;line-height:1.35}
   #modeGrid button .ic{display:block;font-size:28px}
   #modeGrid button.alt2{background:#2e7fc4;color:#fff}
-  #subRow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:4px 0}
+  #subRow{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
   .drawer{display:none}
   .drawer.open{display:block}
   #pauseBtn{position:absolute;top:8px;right:8px;z-index:15;width:44px;height:44px;border-radius:50%;
@@ -103,7 +106,7 @@
   #pauseOverlay .box h2{text-align:center;margin:0 0 4px;font-size:22px}
   #pauseOverlay button{padding:14px;font-size:17px;border-radius:12px}
   body.fs #modeGrid,body.fs #subRow,body.fs #topbar,body.fs #footNote{display:none}
-  #footNote{text-align:center;font-size:12px;opacity:.75;margin:10px 0 16px}
+  #footNote{display:none}
   #footNote a{color:#ffe45e;cursor:pointer}
   @media (max-height:500px) and (orientation:landscape){
     #modeGrid button{padding:10px 4px;font-size:16px}
@@ -133,7 +136,7 @@
   #ytFrameWrap{position:relative;width:min(100%,480px);aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;display:none}
   #ytFrameWrap.on{display:block}
   #ytFrameWrap iframe{width:100%;height:100%;border:0}
-  #ytMini{display:none;position:fixed;left:calc(8px + env(safe-area-inset-left));bottom:calc(8px + env(safe-area-inset-bottom));
+  #ytMini{display:none;position:static;
     z-index:30;background:rgba(6,24,44,.88);border:1px solid rgba(255,255,255,.4);border-radius:999px;
     padding:6px 10px;gap:6px;align-items:center}
   #ytMini.on{display:flex}
@@ -148,16 +151,14 @@
   <div id="topbar">
     <div class="title">🏐 師哥沙灘排球</div>
     <div class="tools">
-      <button id="btnFs" class="ghost">📱 全螢幕</button>
-      <button id="btnSettingsTop" class="ghost">⚙️ 設定</button>
-      <a href="/logout"><button class="ghost" type="button">登出</button></a>
+      <button id="btnFs" class="ghost" title="全螢幕">⛶</button>
+      <button id="btnSettingsTop" class="ghost" title="設定">⚙️</button>
     </div>
   </div>
   <div id="rotateHint">📱 手機建議橫向遊玩，並按「全螢幕」</div>
   <div id="stage">
     <div id="bgVideoWrap"><div id="bgVideoPlayer"></div></div>
     <canvas id="game" width="432" height="304"></canvas>
-    <button id="btnBgSound" type="button">🔇 開啟背景音樂</button>
     <button id="pauseBtn" type="button" title="暫停選單">⏸</button>
     <div id="pauseOverlay">
       <div class="box">
@@ -174,7 +175,7 @@
       <div class="box">
         <h2 id="readyTitle">快速配對中…</h2>
         <p id="readySub">正在尋找對手，請稍候</p>
-        <div id="readyPlayers"><span id="readyP0">1P 等待中…</span><span id="readyP1">2P 等待中…</span></div>
+        <div id="readyPlayers"></div>
         <button id="btnReadyBig" type="button">✅ 準備好了</button>
         <div class="altRow">
           <button id="btnReadyRequeue" class="alt" type="button" style="display:none">⚡ 重新配對</button>
@@ -196,26 +197,31 @@
     <button data-mode="local"><span class="ic">👥</span>同機雙人</button>
     <button id="btnFriend" class="alt2"><span class="ic">🏠</span>好友房間</button>
     <button id="btnQuick2" class="alt2"><span class="ic">⚡</span>快速配對</button>
+    <button data-mode="pk4"><span class="ic">🏐</span>4人 PK</button>
     <button data-mode="practice"><span class="ic">🎯</span>練習模式</button>
     <button data-mode="aivai"><span class="ic">👀</span>觀戰</button>
-  </div>
-  <div id="subRow">
-    <button data-mode="replay" class="ghost">▶ 回放上一場</button>
-    <button id="btnStop" class="ghost">回選單</button>
-    <button id="btnPause" class="ghost">暫停</button>
   </div>
 
   <div class="drawer" id="onlineDrawer">
 <div class="panel" id="onlinePanel">
     <h2>好友連線 / 快速配對</h2>
     <div class="row">
-      <label>暱稱 <input id="nick" maxlength="12" placeholder="你的名字" style="width:130px"></label>
-      <button id="btnCreate">開房間</button>
-      <label>房碼 <input id="roomCode" maxlength="6" placeholder="ABC123" style="width:110px;text-transform:uppercase"></label>
-      <button id="btnJoin" class="alt">加入</button>
-      <button id="btnSpectate" class="ghost">觀戰加入</button>
-      <button id="btnQuick" class="alt">隨機快速配對</button>
+      <label>暱稱（必填） <input id="nick" maxlength="12" placeholder="你的名字" style="width:130px" required></label>
+      <label>房間密碼 <input id="roomPassword" maxlength="20" placeholder="例如 123" style="width:120px"></label>
     </div>
+    <div class="row">
+      <button id="btnCreate">開 2 人房間</button>
+      <button id="btnCreate4" class="alt">開 4 人 PK 房間</button>
+      <label>房碼 <input id="roomCode" maxlength="6" placeholder="ABC123" style="width:110px;text-transform:uppercase"></label>
+      <button id="btnJoin" class="alt">加入（密碼同上）</button>
+      <button id="btnSpectate" class="ghost">觀戰加入</button>
+    </div>
+    <div class="row">
+      <button id="btnQuick" class="alt">⚡ 快速配對 2 人</button>
+      <button id="btnQuick4" class="alt">⚡ 快速配對 4 人 PK（不足補電腦）</button>
+      <button id="btnFillAI" class="ghost" disabled>🤖 人數不足，補電腦</button>
+    </div>
+    <div class="row"><span id="presenceList" class="small">尚未加入房間</span></div>
     <div class="row">
       <button id="btnReady" disabled>準備好了</button>
       <button id="btnRematch" disabled class="alt">再來一局（需雙方同意）</button>
@@ -235,7 +241,7 @@
       <label>AI 難度 <select id="setAi">
         <option value="easy">簡單</option><option value="normal" selected>普通（原版）</option>
         <option value="hard">困難</option><option value="super">超級</option></select></label>
-      <label>背景 <select id="setBg"><option value="youtube" selected>🎬 YouTube 影片</option><option value="factory">🏭 工廠槽車</option><option value="beach">🏖 沙灘</option></select></label>
+      <label>背景 <select id="setBg"><option value="factory" selected>🏭 工廠槽車（預設）</option><option value="youtube">🎬 YouTube 影片</option><option value="beach">🏖 沙灘</option></select></label>
       <label>背景影片音量 <input type="range" id="bgVol" min="0" max="100" value="70"></label>
       <label>你在哪邊 <select id="setSide"><option value="0" selected>左邊 1P</option><option value="1">右邊 2P</option></select></label>
     </div>
@@ -270,11 +276,28 @@
         <label><input type="checkbox" id="ytShuffle" checked> 🔀 隨機播放</label>
       </div>
       <div id="ytFrameWrap"><div id="ytPlayer"></div></div>
-      <div class="small">預設：IVE 官方 MV 播放清單。可貼自己的影片/歌單連結更換，會記住上次連結；官方嵌入播放，不下載音訊。開啟後按播放（瀏覽器禁止自動播放有聲影片）。</div>
+      <div id="ytMini">
+  <button id="ytMiniToggle" class="ghost" type="button">🎵</button>
+  <span id="ytMiniCtl" style="display:none;gap:6px;align-items:center">
+    <button id="ytMiniPlay" class="ghost" type="button">▶</button>
+    <button id="ytMiniNext" class="ghost" type="button">⏭</button>
+    <input type="range" id="ytMiniVol" min="0" max="100" value="60">
+  </span>
+</div>
+      <div class="small">預設：古典音樂播放清單（HalidonMusic），隨機播放。可貼自己的影片/歌單連結更換，會記住上次連結；官方嵌入播放，不下載音訊。開啟後按播放（瀏覽器禁止自動播放有聲影片）。</div>
     </div>
     <div class="row">
       <a href="/public/anim-test.html"><button class="ghost" type="button">🎬 角色動畫測試頁</button></a>
+      <button id="btnBgSound" type="button" class="ghost">🔇 開啟背景音樂</button>
+      <a id="noticeLink" style="color:#ffe45e;cursor:pointer">個人非商業用途聲明</a>
+      <a href="/logout"><button class="ghost" type="button">登出</button></a>
     </div>
+  <div id="subRow">
+    <button data-mode="replay" class="ghost">▶ 回放上一場</button>
+    <button id="btnStop" class="ghost">回選單</button>
+    <button id="btnPause" class="ghost">暫停</button>
+  </div>
+
     <div class="small" id="a2hsHint">📱 iPhone 全螢幕小技巧：Safari 下方「分享」→「加入主畫面」，之後從主畫面圖示開啟就是全螢幕（無網址列）。直接在 Safari 按「全螢幕」也會自動切滿版模式。</div>
     <div class="keys">
       1P：<kbd>D</kbd>左 <kbd>G</kbd>右 <kbd>R</kbd>跳 <kbd>V</kbd>下 <kbd>Z</kbd>殺球/飛撲 <kbd>F</kbd>下+右　
@@ -302,14 +325,6 @@
 </div>
 
 
-<div id="ytMini">
-  <button id="ytMiniToggle" class="ghost" type="button">🎵</button>
-  <span id="ytMiniCtl" style="display:none;gap:6px;align-items:center">
-    <button id="ytMiniPlay" class="ghost" type="button">▶</button>
-    <button id="ytMiniNext" class="ghost" type="button">⏭</button>
-    <input type="range" id="ytMiniVol" min="0" max="100" value="60">
-  </span>
-</div>
 <button id="btnExitFs" type="button">✕ 退出全螢幕</button>
 <div id="rotateOverlay"><div class="ico">📱</div><div>請將手機轉橫向</div></div>
 
