@@ -21,7 +21,8 @@ const READY_TIMEOUT_MS = +(process.env.READY_TIMEOUT_MS || 60000);
 const ROOT = __dirname;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
                '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/plain; charset=utf-8',
-               '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp' };
+               '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp',
+               '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' };
 
 /* ---- Site password gate (V3.1) ----
    Password comes ONLY from the SITE_PASSWORD environment variable (set by
@@ -64,6 +65,17 @@ function loginPage(error) {
     '<p style="color:#ffb3b3">尚未設定 SITE_PASSWORD：請網站擁有者到 Railway 專案 → Variables 新增 SITE_PASSWORD（自訂密碼）後重新部署。</p>';
   return '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<meta name="description" content="師哥沙灘排球 連線版：開房間、房碼連線、4人 PK，私人遊玩。">'
+    + '<meta property="og:type" content="website">'
+    + '<meta property="og:site_name" content="師哥沙灘排球">'
+    + '<meta property="og:title" content="師哥沙灘排球 連線版">'
+    + '<meta property="og:description" content="開房間、房碼連線、4人 PK，點連結來玩，私人遊玩。">'
+    + '<meta property="og:image" content="/public/assets/og-cover.jpg">'
+    + '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
+    + '<meta name="twitter:card" content="summary_large_image">'
+    + '<meta name="twitter:title" content="師哥沙灘排球 連線版">'
+    + '<meta name="twitter:description" content="開房間、房碼連線、4人 PK，點連結來玩，私人遊玩。">'
+    + '<meta name="twitter:image" content="/public/assets/og-cover.jpg">'
     + '<title>師哥沙灘排球（私人遊玩）</title></head>'
     + '<body style="margin:0;background:#123a5e;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px 14px">'
     + '<h1 style="font-size:22px">🏐 師哥沙灘排球</h1>'
@@ -109,6 +121,13 @@ const server = http.createServer((req, res) => {
     res.writeHead(302, { Location: '/login',
       'Set-Cookie': 'pika_auth=; HttpOnly; Path=/; Max-Age=0' });
     return res.end();
+  }
+  if (url === '/public/assets/og-cover.jpg') { // share-preview cover: crawlers have no session
+    return fs.readFile(path.join(ROOT, 'public/assets/og-cover.jpg'), (err, data) => {
+      if (err) { res.writeHead(404); return res.end('not found'); }
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+      res.end(data);
+    });
   }
   if (!isAuthed(req)) { res.writeHead(302, { Location: '/login' }); return res.end(); }
   if (url === '/') url = '/public/index.html';
@@ -539,5 +558,5 @@ setInterval(() => {
   });
 }, 15000).unref();
 
-server.listen(PORT, () => console.log('shige-beach-volleyball-v3.9 listening on ' + PORT));
+server.listen(PORT, () => console.log('shige-beach-volleyball-v3.9.1 listening on ' + PORT));
 module.exports = { server, rooms };

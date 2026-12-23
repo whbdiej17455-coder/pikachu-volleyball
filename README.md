@@ -1,4 +1,4 @@
-# 師哥沙灘排球 V3.9（私人遊玩，clean-room）
+# 師哥沙灘排球 V3.9.1（私人遊玩，clean-room）
 
 私人遊玩測試版。依行為規格（`../research-spec.md`：數值、公式、流程）自行重寫，
 **未複製** gorisanson 兩個 repo（無授權、UNLICENSED）或 1997 原作的任何程式、
