@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>皮卡丘打排球 連線版</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; font-family:"PingFang TC","Microsoft JhengHei",system-ui,sans-serif; background:linear-gradient(#7ec8f7,#dff4ff); min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:10px; }
+  h1 { margin:6px 0 2px; font-size:26px; color:#5a3b00; text-shadow:0 2px 0 #ffe45e; }
+  .sub { color:#335; font-size:13px; margin-bottom:8px; }
+  #wrap { width:min(960px,100%); }
+  canvas { width:100%; aspect-ratio:16/9; display:block; border-radius:14px; box-shadow:0 8px 28px rgba(0,60,110,.35); background:#aee3ff; touch-action:none; }
+  .panel { background:rgba(255,255,255,.92); border-radius:14px; padding:12px 14px; margin-top:10px; box-shadow:0 4px 16px rgba(0,60,110,.18); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { font-size:16px; font-weight:700; border:0; border-radius:10px; padding:10px 16px; cursor:pointer; background:#ffcb05; color:#4a3200; box-shadow:0 3px 0 #d9a800; }
+  button:active { transform:translateY(2px); box-shadow:0 1px 0 #d9a800; }
+  button.blue { background:#3b7dd8; color:#fff; box-shadow:0 3px 0 #2a5da8; }
+  button.ghost { background:#eef3f8; color:#335; box-shadow:0 3px 0 #c8d4e0; }
+  input { font-size:18px; letter-spacing:4px; text-transform:uppercase; width:120px; padding:9px 10px; border:2px solid #bcd; border-radius:10px; text-align:center; font-weight:700; }
+  #status { font-size:15px; font-weight:700; color:#234; min-height:22px; }
+  #share { display:none; margin-top:8px; }
+  #share input { width:min(430px,100%); letter-spacing:0; font-size:13px; text-transform:none; text-align:left; }
+  .keys { font-size:13px; color:#456; margin-top:8px; line-height:1.7; }
+  kbd { background:#fff; border:1px solid #abc; border-bottom-width:3px; border-radius:5px; padding:0 6px; font-family:inherit; font-weight:700; }
+  #touch { display:none; justify-content:space-between; margin-top:10px; user-select:none; }
+  .tgroup { display:flex; gap:10px; }
+  .tbtn { width:68px; height:68px; border-radius:50%; font-size:24px; background:rgba(255,255,255,.88); box-shadow:0 4px 0 rgba(0,60,110,.35); display:flex; align-items:center; justify-content:center; touch-action:none; }
+  .tbtn.hit { background:#ffcb05; font-size:17px; font-weight:800; color:#4a3200; }
+  @media (pointer:coarse) { #touch.on { display:flex; } .keys { display:none; } }
+</style>
+</head>
+<body>
+<h1>⚡ 皮卡丘打排球 連線版</h1>
+<div class="sub">開房間把連結傳給朋友，點進來就是 2P 直接開打，先到 15 分獲勝</div>
+<div id="wrap">
+  <canvas id="cv" width="960" height="540"></canvas>
+
+  <div class="panel" id="menu">
+    <div class="row">
+      <button id="btnCreate">🏠 建立連線房間</button>
+      <input id="codeIn" maxlength="4" placeholder="房號">
+      <button id="btnJoin" class="blue">加入房間</button>
+      <button id="btnSingle" class="ghost">🤖 單人打電腦</button>
+    </div>
+    <div id="share" class="row">
+      <span>邀請連結：</span>
+      <input id="shareUrl" readonly>
+      <button id="btnCopy" class="blue">複製連結</button>
+    </div>
+    <div id="status" style="margin-top:8px">選一個模式開始吧</div>
+    <div class="row" id="gameBtns" style="display:none;margin-top:8px">
+      <button id="btnPause" class="ghost">⏸ 暫停</button>
+      <button id="btnRematch" class="ghost">🔄 重新開始 / 再來一局</button>
+      <button id="btnLeave" class="ghost">離開房間</button>
+    </div>
+    <div class="keys">
+      操作（每人只控自己那隻）：<kbd>←</kbd><kbd>→</kbd> 移動、<kbd>↑</kbd> 跳躍、<kbd>Z</kbd> 或 <kbd>空白鍵</kbd> 擊球；
+      空中按擊球＝跳殺，地面移動中按擊球（球不在身邊）＝飛撲救球；發球時按擊球發球。
+    </div>
+  </div>
+
+  <div id="touch">
+    <div class="tgroup">
+      <div class="tbtn" data-k="left">◀</div>
+      <div class="tbtn" data-k="right">▶</div>
+    </div>
+    <div class="tgroup">
+      <div class="tbtn" data-k="jump">⬆</div>
+      <div class="tbtn hit" data-k="hit">擊球</div>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
