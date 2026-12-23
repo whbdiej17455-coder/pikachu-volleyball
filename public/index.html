@@ -21,7 +21,7 @@
 <meta name="twitter:title" content="師哥沙灘排球 連線版">
 <meta name="twitter:description" content="開房間、房碼連線、4人 PK，點連結來玩，私人遊玩。">
 <meta name="twitter:image" content="/public/assets/og-cover.jpg">
-<title>師哥沙灘排球 V3.9.1（私人遊玩）</title>
+<title>師哥沙灘排球 V4.0（私人遊玩）</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;background:#123a5e;color:#fff;font-family:"Noto Sans TC",system-ui,sans-serif;
@@ -116,8 +116,16 @@
   #modeGrid button .ic{display:block;font-size:28px}
   #modeGrid button.alt2{background:#2e7fc4;color:#fff}
   #subRow{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
-  .drawer{display:none}
-  .drawer.open{display:block}
+  /* V4.0 full dialog: no fields below the page */
+  .drawer{display:none;position:fixed;inset:0;z-index:60;background:rgba(6,24,44,.82);
+    align-items:center;justify-content:center;padding:14px}
+  .drawer.open{display:flex;flex-direction:column;overflow:auto}
+  #settingsDrawer.open>*{width:min(640px,96%);background:#0d2c49;padding:6px 18px}
+  #settingsDrawer.open>#settingsPanel{border:2px solid #ffd83d;border-bottom:0;border-radius:16px 16px 0 0;margin-top:auto}
+  #settingsDrawer.open>.keys{border:2px solid #ffd83d;border-top:0;border-radius:0 0 16px 16px;margin-bottom:auto;padding-bottom:16px}
+  .drawer>.panel,.drawer>#ytBox{width:min(640px,96%);max-height:94dvh;overflow:auto;
+    background:#0d2c49;border:2px solid #ffd83d;border-radius:16px;padding:18px;margin:0}
+  .dlgClose{float:right;padding:8px 14px}
   #pauseBtn{position:absolute;top:8px;right:8px;z-index:15;width:44px;height:44px;border-radius:50%;
     background:rgba(0,0,0,.45);color:#fff;font-size:19px;padding:0;border:1px solid rgba(255,255,255,.6)}
   #pauseOverlay{display:none;position:absolute;inset:0;z-index:16;background:rgba(6,24,44,.78);
@@ -251,7 +259,7 @@
 
   <div class="drawer" id="onlineDrawer">
 <div class="panel" id="onlinePanel">
-    <h2>好友連線 / 快速配對</h2>
+    <button class="ghost dlgClose" data-close-dialog type="button">✕ 關閉</button><h2>好友連線 / 快速配對</h2>
     <div class="row">
       <label>暱稱（必填） <input id="nick" maxlength="12" placeholder="你的名字" style="width:130px" required></label>
       <label>數字房碼 <input id="roomCode" maxlength="8" inputmode="numeric" pattern="[0-9]*" placeholder="例如 123" style="width:110px"></label>
@@ -281,7 +289,7 @@
     </div>
   <div class="drawer" id="settingsDrawer">
 <div class="panel" id="settingsPanel">
-    <h2>設定（預設原版）</h2>
+    <button class="ghost dlgClose" data-close-dialog type="button">✕ 關閉</button><h2>設定（預設原版）</h2>
     <div class="row">
       <label>勝分 <select id="setWin"><option>5</option><option>10</option><option selected>15</option><option>21</option></select></label>
       <label>速度 <select id="setSpeed"><option value="25" selected>原版 25FPS</option><option value="30">高速 30FPS</option></select></label>
@@ -354,7 +362,7 @@
   </div>
   <div class="drawer" id="noticeDrawer">
 <div class="panel" id="noticePanel">
-    <h2>個人非商業用途開發聲明</h2>
+    <button class="ghost dlgClose" data-close-dialog type="button">✕ 關閉</button><h2>個人非商業用途開發聲明</h2>
     <div class="keys">
       本專案僅供本人私人娛樂、程式研究及技術測試使用，並非商業營運專案。<br>
       使用限制：僅供本人私人使用；不對外公開提供遊戲服務；不收取任何費用；不加入廣告或營利機制；

@@ -486,9 +486,8 @@ function renderSlotCtl(room) {
     const hasEmptyOther = room.players.some((pl, i) => !pl &&
       (room.players.length === 4 ? (i < 2 ? 0 : 1) : i) !== mySide);
     sw.style.display = inLobby ? '' : 'none';
-    sw.disabled = !hasEmptyOther;
-    sw.textContent = hasEmptyOther ? '🔀 切換隊伍（到' + (mySide === 0 ? '右隊' : '左隊') + '）'
-      : '🔀 切換隊伍（對面無空位）';
+    sw.disabled = false; // V4.0 swap even when other side occupied
+    sw.textContent = '🔀 切換隊伍（到' + (mySide === 0 ? '右隊' : '左隊') + (hasEmptyOther ? '' : '，與對面交換') + '）';
   }
   if (!inLobby || !isHost) return;
   room.players.forEach((pl, i) => {
@@ -927,7 +926,7 @@ function toggleDrawer(id, force) {
   const el = $(id); if (!el) return;
   const open = force !== undefined ? force : !el.classList.contains('open');
   document.querySelectorAll('.drawer').forEach(d => d.classList.remove('open'));
-  if (open) { el.classList.add('open'); el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  if (open) el.classList.add('open'); // V4.0 dialog overlay, no page-below fields
 }
 function setPausedUI(v) {
   if (mode === 'online') { paused = v; sendWs({ t: 'pause', paused }); }
@@ -1226,3 +1225,11 @@ $('ytShuffle').onchange = e => {
                     setMode(m) { mode = m; }, drawScene, drawMenu, ctx, clouds,
                     setSnap(s) { curSnap = s; }, settings };
 })();
+
+// V4.0: dialogs close on backdrop click / close buttons / Esc
+document.querySelectorAll('.drawer').forEach(d => {
+  d.addEventListener('pointerdown', e => { if (e.target === d) d.classList.remove('open'); });
+});
+document.querySelectorAll('[data-close-dialog]').forEach(b => {
+  b.onclick = () => document.querySelectorAll('.drawer').forEach(d => d.classList.remove('open'));
+});

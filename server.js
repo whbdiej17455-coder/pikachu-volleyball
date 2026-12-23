@@ -362,19 +362,23 @@ wss.on('connection', ws => {
         break;
       }
       case 'switchTeam': {
-        // V3.9: move to an empty slot on the other team, lobby only
+        // V4.0: anyone (host or joiner) can switch in lobby: move to empty
+        // slot, or swap with AI/closed/human on the other team.
         if (!room || ws._spectator || room.state !== 'lobby') break;
         const me = room.players[ws._side];
         if (!me || me.isAI || me.closed) break;
         const mySide = slotSide(room, ws._side);
-        const target = room.players.findIndex((p, i) => !p && slotSide(room, i) !== mySide);
-        if (target === -1) {
-          send(ws, { t: 'error', code: 'noEmptySlot', message: '對面沒有空位，不能換隊（房主可把電腦改成真人空位）' }); break;
+        let target = room.players.findIndex((p, i) => !p && slotSide(room, i) !== mySide);
+        if (target === -1) target = room.players.findIndex((p, i) => p && (p.isAI || p.closed) && slotSide(room, i) !== mySide);
+        if (target === -1) target = room.players.findIndex((p, i) => p && slotSide(room, i) !== mySide);
+        if (target === -1) { send(ws, { t: 'error', code: 'noEmptySlot', message: '對面沒有可交換的位置' }); break; }
+        const from = ws._side, other = room.players[target];
+        room.players[from] = other; room.players[target] = me;
+        me.ready = false; ws._side = target;
+        if (other && !other.isAI && !other.closed) {
+          other.ready = false;
+          if (other.ws) { other.ws._side = from; send(other.ws, { t: 'teamSwitched', from: target, side: from, room: roomInfo(room) }); }
         }
-        room.players[ws._side] = null;
-        me.ready = false;
-        room.players[target] = me;
-        const from = ws._side; ws._side = target;
         room.lastActivity = Date.now();
         send(ws, { t: 'teamSwitched', from, side: target, room: roomInfo(room) });
         broadcastInfo(room); armReadyTimer(room);
