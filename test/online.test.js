@@ -6,6 +6,9 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 const path = require('path');
 const WebSocket = require('ws');
+const Net = require('../shared/netcode');
+// V3.3 compact snapshots: decode into the old .snap/.hash shape for asserts
+function decorate(m){ if(m.d){ const st=Net.decodeState(m.d); m.snap=Net.renderSnap(st); m.state=st; } return m; }
 
 const PORT = 18765;
 const server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
@@ -22,7 +25,7 @@ class Client {
       this.ws = new WebSocket(`ws://127.0.0.1:${PORT}`, { headers: { Cookie: AUTH_COOKIE } });
       this.ws.on('open', res); this.ws.on('error', rej);
       this.ws.on('message', d => {
-        const m = JSON.parse(d);
+        const m = decorate(JSON.parse(d));
         this.msgs.push(m);
         this.waiters = this.waiters.filter(w => !w(m));
       });
@@ -75,7 +78,7 @@ async function playQuickMatch(a, b) {
   assert(gate3.status === 302 && gate3.headers['set-cookie'], 'correct password accepted');
   AUTH_COOKIE = gate3.headers['set-cookie'][0].split(';')[0];
   const gate4 = await req('GET', '/', null, AUTH_COOKIE);
-  assert(gate4.status === 200 && gate4.body.includes('皮卡丘'), 'authed page loads');
+  assert(gate4.status === 200 && gate4.body.includes('國老大排球'), 'authed page loads');
   const wsRefused = await new Promise(res => {
     const w = new WebSocket(`ws://127.0.0.1:${PORT}`);
     w.on('open', () => { w.close(); res(false); });
@@ -107,7 +110,7 @@ async function playQuickMatch(a, b) {
     assert.deepStrictEqual(endA.snap.scores, [0, 1], 'match ' + i + ' score');
     if (JSON.stringify(endA.snap.scores) === JSON.stringify(endB.snap.scores) &&
         endA.snap.ball.x === endB.snap.ball.x && endA.snap.ball.y === endB.snap.ball.y &&
-        endA.hash === endB.hash) syncOk++;
+        JSON.stringify(endA.d) === JSON.stringify(endB.d)) syncOk++;
     a.close(); b.close(); await sleep(30);
   }
   ok(syncOk === 20, `20 場連線雙客戶端完成，比分/球位/hash 兩端一致 ${syncOk}/20`);

@@ -11,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { Game } = require('./shared/engine');
+const Net = require('./shared/netcode');
 
 const PORT = process.env.PORT || 3000;
 const RECONNECT_MS = +(process.env.RECONNECT_MS || 60000);
@@ -18,7 +19,7 @@ const ROOM_IDLE_MS = +(process.env.ROOM_IDLE_MS || 10 * 60 * 1000);
 const ROOT = __dirname;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
                '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/plain; charset=utf-8',
-               '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png' };
+               '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp' };
 
 /* ---- Site password gate (V3.1) ----
    Password comes ONLY from the SITE_PASSWORD environment variable (set by
@@ -169,7 +170,7 @@ function startGame(room) {
                          seed: crypto.randomInt(1, 2 ** 31), server: 0 });
   room.state = 'playing'; room.rematch = [false, false]; room.paused = false;
   room.players.forEach(p => { if (p) { p.input = { x: 0, y: 0 }; p.powerPulse = 0; } });
-  broadcast(room, { t: 'start', settings: room.settings, snap: room.game.snapshot(), hash: room.game.hash() });
+  broadcast(room, { t: 'start', settings: room.settings, d: Net.encodeState(room.game.serialize()), hash: room.game.hash() });
   broadcastInfo(room);
   if (room.timer) clearInterval(room.timer);
   const stepMs = 1000 / room.settings.fps;
@@ -184,7 +185,11 @@ function startGame(room) {
         ? { x: p.input.x, y: p.input.y, p: p.powerPulse ? 1 : 0 } : { x: 0, y: 0, p: 0 });
       room.players.forEach(p => { if (p) p.powerPulse = 0; });
       const events = room.game.step(inputs);
-      broadcast(room, { t: 'snap', snap: room.game.snapshot(), hash: room.game.hash(), events });
+      // V3.3 compact snapshot (arrays, no hash/keys per frame) + input ack
+      const msg = { t: 'snap', d: Net.encodeState(room.game.serialize()),
+                    ack: room.players.map(p => p ? (p.lastSeq || 0) : 0) };
+      if (events.length) msg.ev = events;
+      broadcast(room, msg);
       if (room.game.phase === 'ended' && room.state !== 'ended') {
         room.state = 'ended'; broadcastInfo(room);
       }
@@ -215,7 +220,7 @@ function joinRoom(ws, room, name, spectate) {
     if (spectate) {
       room.spectators.add(ws); ws._room = room; ws._spectator = true;
       send(ws, { t: 'joined', code: room.code, side: -1, spectator: true, room: roomInfo(room),
-                 snap: room.game ? room.game.snapshot() : null });
+                 d: room.game ? Net.encodeState(room.game.serialize()) : null });
       return true;
     }
     send(ws, { t: 'error', code: 'roomFull', message: '房間已滿（可改用觀戰加入）' });
@@ -239,6 +244,8 @@ const wss = new WebSocketServer({ server, verifyClient: (info, cb) => {
 } });
 wss.on('connection', ws => {
   ws.isAlive = true;
+  // V3.3: disable Nagle so small input/snapshot packets are not held back
+  if (ws._socket && ws._socket.setNoDelay) ws._socket.setNoDelay(true);
   ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
@@ -287,7 +294,7 @@ wss.on('connection', ws => {
         p.ws = ws; p.online = true; p.disconnectedAt = 0;
         ws._room = r; ws._side = slot;
         send(ws, { t: 'rejoined', code: r.code, side: slot, room: roomInfo(r),
-                   snap: r.game ? r.game.snapshot() : null, hash: r.game ? r.game.hash() : null });
+                   d: r.game ? Net.encodeState(r.game.serialize()) : null, hash: r.game ? r.game.hash() : null });
         broadcast(r, { t: 'opponentBack', side: slot });
         broadcastInfo(r);
         break;
@@ -312,6 +319,7 @@ wss.on('connection', ws => {
         p.input.x = Math.max(-1, Math.min(1, m.x | 0));
         p.input.y = Math.max(-1, Math.min(1, m.y | 0));
         if (m.p) p.powerPulse = 1;   // edge-triggered pulse, consumed by next logic frame
+        if (typeof m.seq === 'number') p.lastSeq = m.seq;
         break;
       }
       case 'pause': {
@@ -368,5 +376,5 @@ setInterval(() => {
   });
 }, 15000).unref();
 
-server.listen(PORT, () => console.log('pikachu-volleyball-v3 listening on ' + PORT));
+server.listen(PORT, () => console.log('pikachu-volleyball-v3.3 listening on ' + PORT));
 module.exports = { server, rooms };

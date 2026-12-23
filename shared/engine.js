@@ -420,6 +420,35 @@
       };
     }
 
+    /* Full deterministic state for client-side prediction (V3.3):
+       serialize -> restore -> replay unacked inputs == authoritative state. */
+    serialize() {
+      return {
+        frame: this.frame, phase: this.phase, phaseFrame: this.phaseFrame,
+        slowCounter: this.slowCounter, scores: this.scores.slice(),
+        server: this.server, winner: this.winner, gameEnded: this.gameEnded,
+        lastScorer: this.lastScorer, rallyHits: this.rallyHits,
+        rngState: this.rng.state, winScore: this.winScore, fps: this.fps,
+        practice: this.practice,
+        ball: Object.assign({}, this.ball,
+          { punch: this.ball.punch ? Object.assign({}, this.ball.punch) : null }),
+        players: this.players.map(p => Object.assign({}, p)),
+      };
+    }
+    restore(s) {
+      this.frame = s.frame; this.phase = s.phase; this.phaseFrame = s.phaseFrame;
+      this.slowCounter = s.slowCounter; this.scores = s.scores.slice();
+      this.server = s.server; this.winner = s.winner; this.gameEnded = s.gameEnded;
+      this.lastScorer = s.lastScorer; this.rallyHits = s.rallyHits;
+      this.rng.state = s.rngState; this.winScore = s.winScore; this.fps = s.fps;
+      this.practice = s.practice;
+      this.ball = Object.assign({}, s.ball,
+        { punch: s.ball.punch ? Object.assign({}, s.ball.punch) : null });
+      this.players = s.players.map(p => Object.assign({}, p));
+      this.events = [];
+      return this;
+    }
+
     hash() {
       const s = [this.frame, this.phase, this.scores.join(','), this.server,
         this.ball.x, this.ball.y, this.ball.vx, this.ball.vy, this.ball.fineRotation,

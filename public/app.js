@@ -3,14 +3,17 @@
    online mode is server-authoritative, client sends inputs + interpolates. */
 const { Game } = window.PikaEngine;
 const { drawScene, drawMenu } = window.PikaRender;
+const Net = window.PikaNet;
 const $ = id => document.getElementById(id);
 const canvas = $('game'), ctx = canvas.getContext('2d');
-ctx.imageSmoothingEnabled = false;
+ctx.imageSmoothingEnabled = true;
+const factoryBg = new Image(); factoryBg.src = '/public/assets/factory-bg.webp';
+function bgOpts(o) { return Object.assign(o || {}, { background: settings.background, bgImage: factoryBg }); }
 
 const settings = Object.assign({
   winScore: 15, fps: 25, ai: 'normal', side: 0,
   music: true, sfx: true, volMusic: 35, volSfx: 70,
-  touchSize: 72, touchOpacity: 45, nick: '',
+  touchSize: 72, touchOpacity: 45, nick: '', background: 'factory',
   keys: { p1Left:'KeyD', p1Right:'KeyG', p1Up:'KeyR', p1Down:'KeyV', p1Power:'KeyZ', p1DownRight:'KeyF',
           p2Left:'ArrowLeft', p2Right:'ArrowRight', p2Up:'ArrowUp', p2Down:'ArrowDown', p2Power:'Enter' },
 }, JSON.parse(localStorage.getItem('pikaV3') || '{}'));
@@ -209,7 +212,7 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 let mode = 'menu';           // menu|ai|local|practice|aivai|replay|online
 let game = null, prevSnap = null, curSnap = null, paused = false;
 let menuSel = 0, menuIdle = 0, tick = 0;
-let replay = null, recording = null;
+let replay = null, recording = null, lastLocalMode = 'ai';
 const MENU_ITEMS = ['單人打電腦', '同機雙人', '好友連線', '快速配對', '練習模式', 'AI 對 AI 觀戰', '設定'];
 const MENU_MODES = ['ai', 'local', 'online-create', 'quick', 'practice', 'aivai', 'settings'];
 
@@ -220,7 +223,7 @@ function setHud() {
   if (curSnap) $('hudScore').textContent = curSnap.scores[0] + ' - ' + curSnap.scores[1];
 }
 function startLocal(m) {
-  mode = m; paused = false; menuIdle = 0;
+  mode = m; lastLocalMode = m; paused = false; menuIdle = 0; closePauseMenu();
   const ai = [null, null];
   if (m === 'ai' || m === 'practice') ai[1 - settings.side] = settings.ai;
   if (m === 'aivai') { ai[0] = settings.ai; ai[1] = settings.ai; }
@@ -245,8 +248,8 @@ function menuKey(code) {
 }
 function activateMenu(i) {
   const m = MENU_MODES[i];
-  if (m === 'settings') { $('settingsPanel').scrollIntoView({ behavior: 'smooth' }); return; }
-  if (m === 'online-create') { $('onlinePanel').scrollIntoView({ behavior: 'smooth' }); connectOnline(() => sendWs({ t: 'create', name: nick(), settings: onlineSettings() })); return; }
+  if (m === 'settings') { toggleDrawer('settingsDrawer', true); return; }
+  if (m === 'online-create') { toggleDrawer('onlineDrawer', true); connectOnline(() => sendWs({ t: 'create', name: nick(), settings: onlineSettings() })); return; }
   if (m === 'quick') { connectOnline(() => sendWs({ t: 'quick', name: nick(), settings: onlineSettings() })); return; }
   startLocal(m);
 }
@@ -289,18 +292,32 @@ function frame(ts) {
   const stepMs = 1000 / fps;
 
   if (mode === 'shot') {
-    if (window.__shotScene === 'menu') drawMenu(ctx, { tick: 40, clouds, selected: 0, items: MENU_ITEMS });
-    else if (curSnap) drawScene(ctx, curSnap, { tick: 40, clouds, markerSide: window.__shotMarker ?? -1, names: window.__shotNames || null });
+    if (window.__shotScene === 'menu') drawMenu(ctx, bgOpts({ tick: 40, clouds, selected: 0, items: MENU_ITEMS }));
+    else if (curSnap) drawScene(ctx, curSnap, bgOpts({ tick: 40, clouds, markerSide: window.__shotMarker ?? -1, names: window.__shotNames || null }));
     return;
   }
   if (mode === 'menu') {
     menuIdle++;
     if (menuIdle > 225) { startLocal('aivai'); setStatus('示範模式（AI 對 AI）— 按「回選單」返回'); return; }
-    drawMenu(ctx, { tick, clouds, selected: menuSel, items: MENU_ITEMS });
+    drawMenu(ctx, bgOpts({ tick, clouds, selected: menuSel, items: MENU_ITEMS }));
     return;
   }
   if (mode === 'online') {
     sendOnlineInputIfChanged();
+    // V3.3 client-side prediction: step own player locally at logic fps,
+    // no waiting for the server round-trip.
+    if (online.predictor && online.predictor.game && !online.spectator) {
+      acc += dt;
+      let steps = 0;
+      while (acc >= stepMs && steps < 6) {
+        acc -= stepMs; steps++;
+        const inp = myOnlineInput();
+        inp.p = powerPulse[online.side] ? 1 : 0;
+        powerPulse[online.side] = 0;
+        online.predictor.stepLocal(inp);
+      }
+      if (steps === 6) acc = 0;
+    }
     drawOnline(ts);
     return;
   }
@@ -327,8 +344,8 @@ function frame(ts) {
   }
   const alpha = paused ? 1 : Math.min(1, acc / stepMs);
   drawScene(ctx, interpolate(prevSnap, curSnap, alpha),
-    { tick, clouds, markerSide: mode === 'ai' || mode === 'practice' ? settings.side : -1,
-      banner: paused ? '暫停中' : null });
+    bgOpts({ tick, clouds, markerSide: mode === 'ai' || mode === 'practice' ? settings.side : -1,
+      banner: paused ? '暫停中' : null }));
   setHud();
 }
 function interpolate(a, b, alpha) {
@@ -343,7 +360,9 @@ requestAnimationFrame(frame);
 
 /* ---------- online ---------- */
 const online = { ws: null, side: -1, code: null, token: null, fps: 25,
-                 snaps: [], lastInput: '', ping: null, names: [null, null], spectator: false };
+                 snaps: [], lastInput: '', ping: null, names: [null, null], spectator: false,
+                 predictor: null, interp: new Net.Interpolator(70),
+                 seq: 0, lastSentAt: 0, corrX: 0, corrY: 0 };
 function nick() { return $('nick').value.trim() || settings.nick || '玩家'; }
 function onlineSettings() { return { winScore: settings.winScore, fps: settings.fps }; }
 function sendWs(o) { if (online.ws && online.ws.readyState === 1) online.ws.send(JSON.stringify(o)); }
@@ -365,20 +384,23 @@ function tryReconnect() {
 let pingTimer = null;
 function startPing() {
   clearInterval(pingTimer);
-  pingTimer = setInterval(() => sendWs({ t: 'ping', ts: performance.now() }), 2000);
+  pingTimer = setInterval(() => sendWs({ t: 'ping', ts: performance.now() }), 1000);
   sendWs({ t: 'ping', ts: performance.now() });
 }
 function onWs(m) {
   if (m.t === 'pong') {
-    online.ping = Math.round(performance.now() - m.ts);
-    $('hudPing').textContent = 'Ping ' + online.ping + ' ms';
+    const raw = performance.now() - m.ts;
+    online.ping = online.ping == null ? Math.round(raw)
+      : Math.round(online.ping * 0.6 + raw * 0.4); // smoothed
+    const dot = online.ping < 80 ? '🟢' : online.ping < 150 ? '🟡' : '🔴';
+    $('hudPing').textContent = dot + ' Ping ' + online.ping + ' ms';
   } else if (m.t === 'joined' || m.t === 'rejoined') {
     online.code = m.code; online.side = m.side; online.spectator = !!m.spectator;
     if (m.token) { online.token = m.token; sessionStorage.setItem('pikaV3Room', JSON.stringify({ code: m.code, token: m.token })); }
     mode = 'online';
     $('hudRoom').textContent = '房間 ' + m.code + (m.spectator ? '（觀戰）' : '（你是 ' + (m.side + 1) + 'P）');
     $('btnReady').disabled = !!m.spectator; $('btnCopy').disabled = false; $('btnLeave').disabled = false;
-    if (m.snap) { online.snaps = [{ snap: m.snap, at: performance.now() }]; curSnap = m.snap; }
+    if (m.d) applyAuthState(Net.decodeState(m.d), true);
     setStatus(m.t === 'rejoined' ? '已重連，局勢保留！' : '已加入房間 ' + m.code + '，等雙方按「準備好了」');
     updateRoomInfo(m.room); setHud();
   } else if (m.t === 'room') {
@@ -388,15 +410,15 @@ function onWs(m) {
   } else if (m.t === 'queued') {
     setStatus('快速配對排隊中，等待對手…');
   } else if (m.t === 'start') {
-    online.fps = m.settings.fps; online.snaps = [{ snap: m.snap, at: performance.now() }];
-    curSnap = m.snap; $('btnRematch').disabled = true;
+    online.fps = m.settings.fps;
+    applyAuthState(Net.decodeState(m.d), true);
+    $('btnRematch').disabled = true;
     startMusic(); setStatus('比賽開始！');
   } else if (m.t === 'snap') {
-    online.snaps.push({ snap: m.snap, at: performance.now() });
-    if (online.snaps.length > 4) online.snaps.shift();
-    curSnap = m.snap;
-    handleEvents(m.events);
-    if (m.snap.phase === 'ended') $('btnRematch').disabled = online.spectator;
+    const state = Net.decodeState(m.d);
+    applyAuthState(state, false);
+    handleEvents(m.ev);
+    if (state.phase === 'ended') $('btnRematch').disabled = online.spectator;
     setHud();
   } else if (m.t === 'opponentLeft') {
     setStatus('⚠️ 對手離線，保留局勢 ' + Math.round(m.graceMs / 1000) + ' 秒等待重連…');
@@ -423,36 +445,76 @@ function myOnlineInput() {
   const a = localInput(0), b = localInput(1);
   return { x: a.x !== 0 ? a.x : b.x, y: a.y !== 0 ? a.y : b.y };
 }
+/* V3.3: authoritative state -> interpolation buffer + prediction reconcile.
+   Correction offset decays smoothly so reconciliation never snaps visibly. */
+function applyAuthState(state, reset) {
+  const snap = Net.renderSnap(state);
+  curSnap = snap;
+  online.interp.push(snap, performance.now());
+  if (online.side >= 0 && !online.spectator) {
+    if (!online.predictor || reset) {
+      online.predictor = new Net.Predictor(Game, online.side);
+      online.predictor.reset(state);
+      online.corrX = online.corrY = 0;
+    } else {
+      const before = online.predictor.snapshot();
+      online.predictor.onAuthoritative(state);
+      const after = online.predictor.snapshot();
+      if (before && after) {
+        online.corrX += before.players[online.side].x - after.players[online.side].x;
+        online.corrY += before.players[online.side].y - after.players[online.side].y;
+        const cap = 24; // never let smoothing offset run away
+        online.corrX = Math.max(-cap, Math.min(cap, online.corrX));
+        online.corrY = Math.max(-cap, Math.min(cap, online.corrY));
+      }
+    }
+  }
+}
 function sendOnlineInputIfChanged() {
   if (online.side < 0) return;
   const inp = myOnlineInput();
   const key = inp.x + ',' + inp.y;
-  if (key !== online.lastInput) { online.lastInput = key; sendWs({ t: 'input', x: inp.x, y: inp.y, p: 0 }); }
+  const now = performance.now();
+  // send on change immediately; heartbeat resend every 500 ms so a lost
+  // packet or server restart cannot leave a stuck direction
+  if (key !== online.lastInput || now - online.lastSentAt > 500) {
+    online.lastInput = key; online.lastSentAt = now;
+    sendWs({ t: 'input', x: inp.x, y: inp.y, p: 0, seq: ++online.seq });
+  }
 }
 function sendOnlinePower() {
   if (online.side < 0) return;
   const inp = myOnlineInput();
-  sendWs({ t: 'input', x: inp.x, y: inp.y, p: 1 });
+  online.lastSentAt = performance.now();
+  sendWs({ t: 'input', x: inp.x, y: inp.y, p: 1, seq: ++online.seq });
 }
 function drawOnline(ts) {
-  const snaps = online.snaps;
-  if (!snaps.length) {
-    drawMenu(ctx, { tick, clouds, selected: -1, items: [] });
+  // opponent + ball from the ~70 ms interpolation buffer (smooth, no stepping)
+  let snap = online.interp.sample(ts);
+  if (!snap) {
+    drawMenu(ctx, bgOpts({ tick, clouds, selected: -1, items: [] }));
     return;
   }
-  // interpolate between last two snapshots, ~1 frame behind
-  let snap = snaps[snaps.length - 1].snap;
-  if (snaps.length >= 2) {
-    const a = snaps[snaps.length - 2], b = snaps[snaps.length - 1];
-    const span = Math.max(1, b.at - a.at);
-    const alpha = Math.min(1, (ts - b.at) / span + 0.6);
-    snap = interpolate(a.snap, b.snap, alpha);
+  snap = JSON.parse(JSON.stringify(snap));
+  // own player from local prediction (immediate response) + smoothed correction
+  if (online.predictor && online.side >= 0 && !online.spectator) {
+    const pred = online.predictor.snapshot();
+    if (pred) {
+      const me = pred.players[online.side];
+      snap.players[online.side] = Object.assign({}, me, {
+        x: me.x + online.corrX, y: me.y + online.corrY,
+      });
+      online.corrX *= 0.75; online.corrY *= 0.75; // smooth pull-back
+      if (Math.abs(online.corrX) < 0.05) online.corrX = 0;
+      if (Math.abs(online.corrY) < 0.05) online.corrY = 0;
+    }
   }
-  drawScene(ctx, snap, { tick, clouds, markerSide: online.side, names: online.names });
+  drawScene(ctx, snap, bgOpts({ tick, clouds, markerSide: online.side, names: online.names }));
 }
 function leaveOnline(notify = true) {
   if (notify) sendWs({ t: 'leave' });
   online.code = null; online.token = null; online.side = -1; online.snaps = [];
+  online.predictor = null; online.interp.clear(); online.corrX = online.corrY = 0;
   sessionStorage.removeItem('pikaV3Room');
   $('hudRoom').textContent = '未連線'; $('roomInfo').textContent = '';
   $('btnReady').disabled = $('btnRematch').disabled = $('btnCopy').disabled = $('btnLeave').disabled = true;
@@ -559,21 +621,175 @@ function bindSettings() {
   $('setMusic').checked = settings.music; $('setSfx').checked = settings.sfx;
   $('volMusic').value = settings.volMusic; $('volSfx').value = settings.volSfx;
   $('touchSize').value = settings.touchSize; $('touchOpacity').value = settings.touchOpacity;
-  $('nick').value = settings.nick || '';
+  $('nick').value = settings.nick || ''; $('setBg').value = settings.background || 'factory';
   const upd = () => {
     settings.winScore = +$('setWin').value; settings.fps = +$('setSpeed').value;
     settings.ai = $('setAi').value; settings.side = +$('setSide').value;
     settings.music = $('setMusic').checked; settings.sfx = $('setSfx').checked;
     settings.volMusic = +$('volMusic').value; settings.volSfx = +$('volSfx').value;
     settings.touchSize = +$('touchSize').value; settings.touchOpacity = +$('touchOpacity').value;
-    settings.nick = $('nick').value;
+    settings.nick = $('nick').value; settings.background = $('setBg').value;
     saveSettings(); applyTouchStyle();
     if (!settings.music) stopMusic(); else if (mode !== 'menu') startMusic();
   };
-  ['setWin','setSpeed','setAi','setSide','setMusic','setSfx','volMusic','volSfx','touchSize','touchOpacity','nick']
+  ['setWin','setSpeed','setAi','setSide','setMusic','setSfx','volMusic','volSfx','touchSize','touchOpacity','nick','setBg']
     .forEach(id => $(id).addEventListener('change', upd));
 }
 bindSettings(); renderKeyBinds(); applyTouchStyle(); setHud();
+
+
+/* ---------- V3.4 simplified home + in-game pause menu ---------- */
+function toggleDrawer(id, force) {
+  const el = $(id); if (!el) return;
+  const open = force !== undefined ? force : !el.classList.contains('open');
+  document.querySelectorAll('.drawer').forEach(d => d.classList.remove('open'));
+  if (open) { el.classList.add('open'); el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+}
+function setPausedUI(v) {
+  if (mode === 'online') { paused = v; sendWs({ t: 'pause', paused }); }
+  else paused = v;
+  setStatus(paused ? '暫停中' : (mode === 'menu' ? '' : '繼續'));
+}
+function syncSoundBtn() {
+  $('pmSound').textContent = (settings.sfx || settings.music) ? '🔊 音效：開' : '🔇 音效：關';
+}
+function openPauseMenu() {
+  if (mode === 'menu') { toggleDrawer('settingsDrawer'); return; }
+  if (!paused) setPausedUI(true);
+  syncSoundBtn();
+  $('pauseOverlay').classList.add('open');
+}
+function closePauseMenu() { const o = $('pauseOverlay'); if (o) o.classList.remove('open'); }
+$('pauseBtn').onclick = () => { audio(); openPauseMenu(); };
+$('pmResume').onclick = () => { closePauseMenu(); setPausedUI(false); };
+$('pmRestart').onclick = () => {
+  closePauseMenu();
+  if (mode === 'online') { setPausedUI(false); $('btnRematch').click(); setStatus('已送出再來一局，等待對手同意'); }
+  else startLocal(lastLocalMode);
+};
+$('pmModes').onclick = () => {
+  closePauseMenu();
+  if (mode === 'online') leaveOnline(); else stopToMenu();
+  $('modeGrid').scrollIntoView({ behavior: 'smooth' });
+};
+$('pmSound').onclick = () => {
+  const on = !(settings.sfx || settings.music);
+  settings.sfx = on; settings.music = on; saveSettings();
+  $('setSfx').checked = on; $('setMusic').checked = on;
+  if (!on) stopMusic(); else if (mode !== 'menu') startMusic();
+  syncSoundBtn();
+};
+$('pmSettings').onclick = () => { closePauseMenu(); toggleDrawer('settingsDrawer', true); };
+$('pmLeave').onclick = () => {
+  closePauseMenu();
+  if (mode === 'online') leaveOnline(); else stopToMenu();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+$('btnFriend').onclick = () => { audio(); toggleDrawer('onlineDrawer'); };
+$('btnQuick2').onclick = () => { audio(); connectOnline(() => sendWs({ t: 'quick', name: nick(), settings: onlineSettings() })); };
+$('btnSettingsTop').onclick = () => { audio(); toggleDrawer('settingsDrawer'); };
+$('noticeLink').onclick = () => toggleDrawer('noticeDrawer');
+document.addEventListener('keydown', e => {
+  if (e.code === 'Escape' && mode !== 'menu') {
+    if ($('pauseOverlay').classList.contains('open')) { closePauseMenu(); setPausedUI(false); }
+    else openPauseMenu();
+  }
+});
+
+
+/* ---------- YouTube music player (official iframe embed) ---------- */
+let ytPlayer = null, ytReady = false, ytPending = null;
+const YT_DEFAULT = 'https://www.youtube.com/playlist?list=PLPhtNKiHTFyrqcqn1itKo8EoPDw4L0PhQ'; // IVE official MV playlist
+function parseYouTube(url) {
+  if (!url) return null;
+  url = String(url).trim();
+  let m = url.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  const list = m ? m[1] : null;
+  m = url.match(/(?:youtube\.com\/(?:watch\?[^#]*v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+  const video = m ? m[1] : null;
+  if (!video && !list) return null;
+  return { video, list };
+}
+function loadYouTube(url, autoplay) {
+  const p = parseYouTube(url);
+  if (!p) { setStatus('YouTube 連結看不懂，請貼影片或歌單網址'); return false; }
+  localStorage.setItem('pikaV3Yt', url);
+  $('ytUrl').value = url;
+  $('ytFrameWrap').classList.add('on');
+  $('ytMini').classList.add('on');
+  const init = () => {
+    if (ytPlayer && ytReady) {
+      if (p.list) ytPlayer.loadPlaylist({ list: p.list, listType: 'playlist', index: 0 });
+      else ytPlayer.loadVideoById(p.video);
+      if (!autoplay) ytPlayer.pauseVideo();
+      return;
+    }
+    ytPending = { p, autoplay };
+    if (!window.YT) {
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(tag);
+    }
+  };
+  init();
+  setStatus('YouTube 音樂已載入');
+  return true;
+}
+window.onYouTubeIframeAPIReady = function () {
+  const pend = ytPending || { p: parseYouTube(localStorage.getItem('pikaV3Yt')), autoplay: false };
+  if (!pend.p) return;
+  ytPlayer = new YT.Player('ytPlayer', {
+    width: '100%', height: '100%',
+    videoId: pend.p.video || undefined,
+    playerVars: Object.assign({ playsinline: 1, rel: 0 },
+      pend.p.list ? { listType: 'playlist', list: pend.p.list } : {}),
+    events: {
+      onReady: e => {
+        ytReady = true;
+        e.target.setVolume(+$('ytVol').value);
+        if (e.target.setShuffle) e.target.setShuffle($('ytShuffle').checked);
+        if (pend.autoplay) e.target.playVideo();
+      },
+    },
+  });
+};
+$('ytLoad').onclick = () => { audio(); loadYouTube($('ytUrl').value, true); };
+$('ytClear').onclick = () => {
+  localStorage.removeItem('pikaV3Yt'); $('ytUrl').value = '';
+  if (ytPlayer && ytReady) ytPlayer.stopVideo();
+  $('ytFrameWrap').classList.remove('on'); $('ytMini').classList.remove('on');
+  setStatus('YouTube 音樂已清除');
+};
+$('ytPlay').onclick = () => { if (ytPlayer && ytReady) ytPlayer.playVideo(); else if ($('ytUrl').value) loadYouTube($('ytUrl').value, true); };
+$('ytPause').onclick = () => { if (ytPlayer && ytReady) ytPlayer.pauseVideo(); };
+$('ytNext').onclick = () => { if (ytPlayer && ytReady && ytPlayer.nextVideo) ytPlayer.nextVideo(); };
+const ytVolSync = v => { $('ytVol').value = v; $('ytMiniVol').value = v;
+  if (ytPlayer && ytReady) ytPlayer.setVolume(+v); };
+$('ytVol').addEventListener('input', e => ytVolSync(e.target.value));
+$('ytMiniVol').addEventListener('input', e => ytVolSync(e.target.value));
+let ytPlaying = false;
+$('ytMiniPlay').onclick = () => {
+  if (!ytPlayer || !ytReady) return;
+  ytPlaying = !ytPlaying;
+  if (ytPlaying) ytPlayer.playVideo(); else ytPlayer.pauseVideo();
+  $('ytMiniPlay').textContent = ytPlaying ? '⏸' : '▶';
+};
+$('ytMiniNext').onclick = () => $('ytNext').click();
+$('ytMiniToggle').onclick = () => {
+  const c = $('ytMiniCtl');
+  c.style.display = c.style.display === 'none' ? 'inline-flex' : 'none';
+};
+/* restore last YouTube link (loaded paused; browser blocks autoplay) */
+$('ytShuffle').onchange = e => {
+  localStorage.setItem('pikaV3YtShuffle', e.target.checked ? '1' : '0');
+  if (ytPlayer && ytReady && ytPlayer.setShuffle) ytPlayer.setShuffle(e.target.checked);
+};
+(function initYt() {
+  const sh = localStorage.getItem('pikaV3YtShuffle');
+  if (sh !== null) $('ytShuffle').checked = sh === '1';
+  const saved = localStorage.getItem('pikaV3Yt') || YT_DEFAULT;
+  if (parseYouTube(saved)) { $('ytUrl').value = saved; loadYouTube(saved, false); }
+})();
 
 /* invite link / auto-reconnect on load */
 (function init() {
@@ -581,6 +797,7 @@ bindSettings(); renderKeyBinds(); applyTouchStyle(); setHud();
   const saved = JSON.parse(sessionStorage.getItem('pikaV3Room') || 'null');
   if (q.get('room')) {
     $('roomCode').value = q.get('room').toUpperCase();
+    toggleDrawer('onlineDrawer', true);
     setStatus('偵測到邀請房間 ' + q.get('room').toUpperCase() + '，輸入暱稱後按「加入」');
   } else if (saved && saved.code) {
     online.code = saved.code; online.token = saved.token;

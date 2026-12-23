@@ -31,14 +31,14 @@
     </select>
   </label>
   <label><input type="checkbox" id="flip"> 朝左（鏡像）</label>
+  <label><input type="checkbox" id="p2"> 2P 配色（紅頭帶）</label>
 </div>
 <div class="small">
   影格數：Idle 待機 2、Walking 走路 4、Jump 跳躍 3、Power Hit 殺球 5、Diving 飛撲 2、
   倒地 1、勝利 5、失敗 2。播放速度：遊戲邏輯幀 25 FPS（高速模式 30 FPS）；
   地面動畫每 4 邏輯幀換一影格、跳躍每幀、殺球姿勢先停 5 幀再逐幀、勝負每 5 幀。
   錨點：64×64 影格中心＝角色碰撞中心，腳底基準列 63，碰撞盒 ±32 與影格同寬。<br>
-  素材來源說明：全部影格為本專案自行繪製的像素圖（shared/sprite.js 內逐影格像素圖），
-  比例與色票對照經典畫面取色，未複製原作或第三方 repo 的素材檔。
+  素材來源說明：角色依本人照片繪製（黑頭帶、圓框眼鏡、淺藍 Polo），全部影格為本專案自行繪製的像素圖（shared/sprite.js），未複製原作或第三方 repo 的素材檔。
   個人非商業聲明見首頁；原作 © SACHI SOFT / SAWAYAKAN Programmers、© Satoshi Takenouchi (1997)。
 </div>
 <script src="/shared/sprite.js"></script>
@@ -73,7 +73,7 @@ function draw() {
   const p = { x:216, y:212, state:action[2], moving:action[3],
               frame: action[0]==='idle' ? frame*3 : frame,
               facing: flip ? -1 : 1, divingDir: flip ? -1 : 1 };
-  const sel = PikaSprite.draw(ctx, p);
+  const sel = PikaSprite.draw(ctx, p, document.getElementById('p2').checked ? 1 : 0);
   document.getElementById('info').textContent =
     action[1] + ' — 影格 ' + (sel[1]+1) + ' / ' + PikaSprite.counts[action[0]] +
     '（' + sel[0] + '）';
@@ -88,6 +88,7 @@ const btnPlay = document.getElementById('btnPlay');
 function syncPlay(){ btnPlay.textContent = playing ? '⏸ 暫停' : '▶ 播放'; }
 btnPlay.onclick = () => { playing = !playing; syncPlay(); };
 document.getElementById('flip').onchange = draw;
+document.getElementById('p2').onchange = draw;
 function loop(ts) {
   const fps = +document.getElementById('speed').value;
   if (playing && ts - last >= 1000 / fps) { last = ts; step(1); }

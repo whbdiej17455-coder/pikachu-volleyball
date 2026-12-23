@@ -117,7 +117,7 @@
   function drawPlayer(ctx, p, opts) {
     opts = opts || {};
     if (Sprite) {
-      Sprite.draw(ctx, p);
+      Sprite.draw(ctx, p, opts.side);
       const cx0 = Math.round(p.x), cy0 = Math.round(p.y);
       if (opts.marker) {
         ctx.fillStyle = '#e8382a';
@@ -234,15 +234,31 @@
     ctx.beginPath(); ctx.arc(x, y, r - 1, 0, 7); ctx.stroke();
   }
 
+  function drawFactoryBackground(ctx, img) {
+    if (img && img.complete !== false && (img.naturalWidth || img.width)) {
+      ctx.drawImage(img, 0, 0, 432, 304);
+      rect(ctx, 0, 0, 432, 304, 'rgba(20,30,45,.18)');
+    } else {
+      rect(ctx, 0, 0, 432, 304, '#8fa3b0');
+    }
+    // court floor aligned with feet baseline (ground y=272)
+    rect(ctx, 0, 248, 432, 56, 'rgba(70,72,70,.55)');
+    rect(ctx, 0, 248, 432, 3, 'rgba(255,255,255,.85)');
+    rect(ctx, 0, 264, 432, 4, 'rgba(244,240,230,.75)');
+    rect(ctx, 24, 248, 4, 40, 'rgba(255,255,255,.85)');
+    rect(ctx, 404, 248, 4, 40, 'rgba(255,255,255,.85)');
+  }
+
   function drawScene(ctx, snap, opts) {
     opts = opts || {};
     const t = opts.tick || 0;
-    drawBackground(ctx, t, opts.clouds);
+    if (opts.background === 'factory') drawFactoryBackground(ctx, opts.bgImage);
+    else drawBackground(ctx, t, opts.clouds);
     // shadows (fixed y=273, follow x)
     snap.players.forEach(p => shadow(ctx, p.x, 273, 26));
     shadow(ctx, snap.ball.x, 273, 16);
     snap.players.forEach((p, i) => drawPlayer(ctx, p, {
-      marker: opts.markerSide === i,
+      marker: opts.markerSide === i, side: i,
       name: opts.names ? opts.names[i] : null,
     }));
     // power-hit afterimages: hyper at prev, trail at prev2
@@ -290,9 +306,9 @@
       ball: { x: 216, y: 120 + Math.sin((opts.tick || 0) / 8) * 14, rotation: 0, isPowerHit: false, punch: null },
       scores: [0, 0], server: 0, phase: 'menu', phaseFrame: 0, winner: -1,
     };
-    drawScene(ctx, snap, { tick: opts.tick, clouds: opts.clouds });
-    outlined(ctx, '皮卡丘排球', 216, 44, 40, '#ffe45e');
-    outlined(ctx, 'PIKACHU VOLLEYBALL V3.1', 216, 76, 15, '#ffffff');
+    drawScene(ctx, snap, { tick: opts.tick, clouds: opts.clouds, background: opts.background, bgImage: opts.bgImage });
+    outlined(ctx, '國老大排球', 216, 44, 40, '#ffe45e');
+    outlined(ctx, 'VOLLEYBALL V3.5 · 私人遊玩', 216, 76, 15, '#ffffff');
     const items = opts.items || ['單人打電腦', '同機雙人', '好友連線', '快速配對', '練習模式', 'AI 對 AI 觀戰', '設定'];
     items.forEach((it, i) => {
       const y = 118 + i * 24;
