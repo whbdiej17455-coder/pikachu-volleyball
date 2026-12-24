@@ -11,12 +11,12 @@
       moveDecel: 0.95,
       maxMove: 3.3,           // px/tick (~198 px/s，與捲速成比例校準）
       airControl: 0.90,
-      springVy: -11.5,
+      springVy: -8.7,       // 彈簧初速（2026-12-25 調降：跳高126.5→71.4px約1.3列、滯空0.77→0.57s，不必然撞頂刺）
       spikeBounceVy: -4.8,
       conveyorSpeed: 1.5,    // px/tick
       invincibleTicks: 90,    // 受傷無敵 1.5 秒（含閃爍），避免被同一平台頂著連續扣血
       fragileTicks: 26,       // 舊易碎倒數（保留相容；原版無易碎，生成已移除）
-      flipTicks: 32,          // 旋轉地板翻轉倒數 (~0.53s，快節奏仍來得及離開）
+      flipTicks: 20,          // 旋轉地板翻轉倒數 (~0.33s，2026-12-25 由32tick調快；中心走到邊緣約14tick，仍有反應餘裕）
       flipRestoreTicks: 75,   // 旋轉地板翻完後恢復 tick（10人共用：後到玩家仍有路線）
     },
     hp: { normalHeal: 1, spikeDamage: 5, ceilingDamage: 5 },

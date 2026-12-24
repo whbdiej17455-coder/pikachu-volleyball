@@ -59,6 +59,7 @@ function placeOn(game, type) {
   let bounced = false;
   for (let t = 0; t < 40; t++) { Engine.step(g, [{}]); if (pl.vy < -5) bounced = true; }
   ok(bounced, '彈簧平台向上彈起 vy 達 ' + CFG.physics.springVy);
+  ok(CFG.physics.springVy === -8.7, '彈簧初速調降 -8.7（跳高約71px，不必然撞頂刺）');
 }
 // 6. 輸送帶位移
 for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
@@ -217,9 +218,10 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
   const p = placeOn(g, 'flip');
   for (let t = 0; t < 30 && pl.standing == null; t++) Engine.step(g, [{}]);
   ok(p.state === 'flipping' && p.timer > 0, '旋轉地板踩踏觸發翻轉倒數 timer=' + p.timer);
+  ok(CFG.physics.flipTicks === 20, '旋轉翻轉調快 20tick 約0.33秒（原32tick）');
   for (let t = 0; t < CFG.physics.flipTicks + 5; t++) Engine.step(g, [{}]);
   ok(p.state === 'gone' && pl.standing == null, '旋轉地板翻完暫隱藏、玩家掉落');
-  for (let t = 0; t < CFG.physics.flipRestoreTicks + 5; t++) Engine.step(g, [{}]);
+  for (let t = 0; t < CFG.physics.flipRestoreTicks + 5; t++) { pl.hp = 12; pl.invincible = 5; if (!pl.alive) { pl.alive = true; pl.y = 200; pl.vy = 0; g.over = false; } Engine.step(g, [{}]); } // 等待恢復期間保持存活，避免停局凍結計時
   ok(p.state === 'solid', '旋轉地板翻完恢復（10人後到仍有路線）');
   const m = Engine.generateMap(42, 100, { floor: 80, disabledTypes: ['flip'] });
   ok(!m.rows.flatMap(r => r.platforms).some(q => q.type === 'flip'), '旋轉地板可開關停用（disabledTypes）');

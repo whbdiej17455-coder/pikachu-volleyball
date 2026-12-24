@@ -340,7 +340,7 @@
       seed, tick: 0, scroll: 0, floor: 1, over: false,
       players: [], platforms: [], events: [],
       maxFloor: opts.maxFloor || 0, // 0=無限；100=百層挑戰
-      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'spawnfix-20261225',
+      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'springflip-20261225',
       startedAtTick: 0,
     };
     const names = (opts.players && opts.players.length ? opts.players : [{ name: '玩家1', char: 0 }]).slice(0, 10);

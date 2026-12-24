@@ -394,7 +394,7 @@ function drawPlatform(p, tick) {
     px(x, fy, w, fh, '#7c3aed'); px(x, fy, w, Math.min(3, fh), '#c4b5fd');
     ctx.fillStyle = '#ede9fe'; ctx.font = 'bold 9px system-ui'; ctx.textAlign = 'center';
     if (squash > 0.35) ctx.fillText('↻', x + w / 2, fy + fh - 2);
-    if (p.state === 'flipping' && p.timer <= 10) px(x, fy, w, 2, '#ef4444');
+    if (p.state === 'flipping' && p.timer <= Math.ceil(CFG.physics.flipTicks / 3)) px(x, fy, w, 2, '#ef4444'); // 紅色警示只在翻轉最後1/3
   } else if (p.type === 'spring') {
     px(x, y + 2, w, 5, '#dc2626'); px(x, y + 2, w, 2, '#fca5a5');
     ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.beginPath();
