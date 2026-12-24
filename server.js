@@ -91,7 +91,7 @@ function roomState(room) {
   return {
     code: room.code, hostId: room.hostId, started: room.started,
     players: room.players.map(p => ({ id: p.id, name: p.name, char: p.char, ready: p.ready, connected: !!p.ws, isHost: p.id === room.hostId })),
-    settings: room.settings,
+    settings: room.settings, hasPassword: !!room.passwordHash,
   };
 }
 function broadcast(room, msg) {
@@ -99,21 +99,23 @@ function broadcast(room, msg) {
   for (const p of room.players) if (p.ws && p.ws.readyState === 1) p.ws.send(s);
 }
 function startGame(room) {
+  const seed = room.settings.seed != null ? room.settings.seed >>> 0 : (Math.random() * 0xffffffff) >>> 0;
   room.game = Engine.createGame({
-    seed: (Math.random() * 0xffffffff) >>> 0,
+    seed,
     players: room.players.map(p => ({ name: p.name, char: p.char })),
     maxFloor: room.settings.mode === 'hundred' ? 100 : 0,
-    hp: room.settings.hp || 0,
+    hp: room.settings.hp || 0, difficulty: room.settings.difficulty, disabledTypes: room.settings.disabledTypes,
   });
   room.started = true;
   room.inputs = room.players.map(() => ({ left: false, right: false }));
+  console.log(`[東和下樓梯] 開局 room=${room.code} seed=${room.game.seed} players=${room.players.length} mode=${room.settings.mode} difficulty=${room.game.difficulty} version=${room.game.version} at=${new Date().toISOString()}`);
   broadcast(room, { type: 'started', room: roomState(room), seed: room.game.seed });
   if (room.timer) clearInterval(room.timer);
   let snapCounter = 0;
   room.timer = setInterval(() => {
     Engine.step(room.game, room.inputs);
     snapCounter++;
-    if (snapCounter % 3 === 0 || room.game.over) { // 60Hz 模擬、20Hz 快照
+    if (snapCounter % 2 === 0 || room.game.over) { // 60Hz 模擬、30Hz 快照（配合客戶端插值/預測）
       broadcast(room, { type: 'snapshot', snap: Engine.snapshot(room.game) });
     }
     if (room.game.over) {
@@ -134,8 +136,11 @@ wss.on('connection', (ws) => {
   ws.on('message', (raw) => {
     let msg; try { msg = JSON.parse(raw); } catch { return; }
     if (msg.type === 'create') {
+      // 房間密碼：選填簡單 4 位數字（與入口 SITE_PASSWORD、6 位房碼不同）；只存雜湊
+      const rp = msg.roomPassword == null ? '' : String(msg.roomPassword);
+      if (rp !== '' && !/^\d{4}$/.test(rp)) return send({ type: 'error', message: '房間密碼須為 4 位數字（或留空不設）' });
       const code = makeCode();
-      room = { code, hostId: null, players: [], started: false, game: null, timer: null, inputs: [], settings: { mode: msg.mode || 'survival', hp: 12 } };
+      room = { code, hostId: null, players: [], started: false, game: null, timer: null, inputs: [], passwordHash: rp ? pwHash(rp) : null, settings: { mode: msg.mode || 'survival', hp: 12, difficulty: CFG.sanitizeDifficulty(msg.difficulty), disabledTypes: Array.isArray(msg.disabledTypes)?msg.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)):[] } };
       rooms.set(code, room);
       me = { id: crypto.randomBytes(6).toString('hex'), name: String(msg.name || '玩家').slice(0, 12), char: CFG.sanitizeStyle(msg.char), ready: false, ws, token: crypto.randomBytes(12).toString('hex') };
       room.hostId = me.id; room.players.push(me);
@@ -153,7 +158,12 @@ wss.on('connection', (ws) => {
         broadcast(room, { type: 'room', room: roomState(room) });
         return;
       }
-      if (r.players.length >= 6) return send({ type: 'error', message: '房間已滿（最多6人）' });
+      if (r.passwordHash) {
+        const rp = msg.roomPassword == null ? '' : String(msg.roomPassword);
+        if (!/^\d{4}$/.test(rp)) return send({ type: 'error', message: '此房間需要 4 位數字密碼' });
+        if (!crypto.timingSafeEqual(pwHash(rp), r.passwordHash)) return send({ type: 'error', message: '房間密碼錯誤' });
+      }
+      if (r.players.length >= 10) return send({ type: 'error', message: '房間已滿（最多10人）' });
       if (r.started) return send({ type: 'error', message: '對局進行中，請等下一場' });
       room = r;
       me = { id: crypto.randomBytes(6).toString('hex'), name: String(msg.name || '玩家').slice(0, 12), char: CFG.sanitizeStyle(msg.char), ready: false, ws, token: crypto.randomBytes(12).toString('hex') };
@@ -169,6 +179,10 @@ wss.on('connection', (ws) => {
     }
     else if (msg.type === 'settings' && me.id === room.hostId && !room.started) {
       if (msg.mode) room.settings.mode = msg.mode;
+      if (msg.difficulty) room.settings.difficulty = CFG.sanitizeDifficulty(msg.difficulty);
+      if (Array.isArray(msg.disabledTypes)) room.settings.disabledTypes = msg.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t));
+      // 管理員/測試模式：房主可指定 Seed 重現地圖（僅房主、開局前；站台已密碼保護）
+      if (msg.seed != null) room.settings.seed = isFinite(+msg.seed) ? (+msg.seed) >>> 0 : null;
       broadcast(room, { type: 'room', room: roomState(room) });
     }
     else if (msg.type === 'start' && me.id === room.hostId && !room.started) {

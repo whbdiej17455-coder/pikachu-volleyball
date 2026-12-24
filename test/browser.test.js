@@ -21,13 +21,25 @@ async function main() {
     ok((await page.$eval('h1', e => e.textContent)).includes('東和下樓梯'), '登入後大廳顯示');
     // 選人物：7 款卡片、點香蕉狗、localStorage 記住
     const cardCount = await page.$$eval('#chars button', els => els.length);
-    ok(cardCount === 7, '大廳選人物 7 款卡片（6 大頭+像素）');
+    ok(cardCount === 15, '大廳選人物 15 款卡片（師哥/東和像素已移除、新 9 款加入）');
     await page.click('#chars button[data-char="banana"]');
     await sleep(200);
     const saved = await page.evaluate(() => localStorage.getItem('dh_char'));
     const selName = await page.$eval('#chars button.sel', e => e.dataset.char);
     ok(saved === 'banana' && selName === 'banana', '選香蕉狗並記住（localStorage=' + saved + '）');
     await page.screenshot({ path: __dirname + '/../screenshots/01-lobby.png' });
+    // 舊選擇為東和像素 -> 自動 fallback 師哥；房間密碼輸入只留 4 位數字
+    await page.evaluate(() => localStorage.setItem('dh_char', 'pixel'));
+    await page.reload({ waitUntil: 'networkidle' });
+    await sleep(300);
+    const fbChar = await page.evaluate(() => localStorage.getItem('dh_char'));
+    const fbSel = await page.$eval('#chars button.sel', e => e.dataset.char);
+    ok(fbChar === 'classic' && fbSel === 'classic', '舊像素選擇自動 fallback 經典人物（localStorage=' + fbChar + '）');
+    await page.fill('#createPw', '12a345');
+    const pwVal = await page.$eval('#createPw', e => e.value);
+    ok(pwVal === '1234', '房間密碼輸入自動過濾為 4 位數字：' + pwVal);
+    await page.fill('#createPw', '');
+    await page.click('#chars button[data-char="banana"]'); await sleep(200);
     // 房間準備畫面選人物：建房→名單顯示造型→改選同步
     await page.click('#btnCreate');
     await sleep(600);
@@ -83,10 +95,8 @@ async function main() {
     await sleep(400);
     const info2 = await page.$eval('#info', e => e.textContent);
     ok(info2.includes('香蕉狗'), '動畫測試頁可切換大頭造型：' + info2);
-    await page.click('#chars button[data-char="pixel"]');
-    await sleep(300);
-    const info3 = await page.$eval('#info', e => e.textContent);
-    ok(info3.includes('東和像素'), '動畫測試頁可切換像素款：' + info3);
+    const pixelBtn = await page.$('#chars button[data-char="pixel"]');
+    ok(!pixelBtn, '動畫測試頁無東和像素選項');
     await page.setViewportSize({ width: 1100, height: 900 });
     await sleep(400);
     await page.screenshot({ path: __dirname + '/../screenshots/04-anim-test.png' });

@@ -4,7 +4,7 @@ const CFG = require('../shared/config.js');
 const Sprites = require('../shared/sprites.js');
 let pass = 0, fail = 0;
 function ok(cond, name) { if (cond) { pass++; console.log('PASS', name); } else { fail++; console.log('FAIL', name); } }
-function fresh(players, opts) { return Engine.createGame(Object.assign({ seed: 12345, players: players || [{ name: 'A', char: 'shige' }] }, opts || {})); }
+function fresh(players, opts) { return Engine.createGame(Object.assign({ seed: 12345, players: players || [{ name: 'A', char: 'helmet' }] }, opts || {})); }
 function placeOn(game, type) {
   // 在玩家正下方放一塊指定平台並讓其落下
   const pl = game.players[0];
@@ -72,11 +72,11 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
 // 7. 易碎平台崩塌
 {
   const g = fresh(); const pl = g.players[0]; pl.y = 200;
-  const p = placeOn(g, 'fragile');
+  const p = placeOn(g, 'flip');
   for (let t = 0; t < 30 && pl.standing == null; t++) Engine.step(g, [{}]);
-  ok(p.state === 'cracking', '易碎平台踩踏進入崩塌倒數');
-  for (let t = 0; t < CFG.physics.fragileTicks + 5; t++) Engine.step(g, [{}]);
-  ok(!g.platforms.includes(p) && pl.standing == null, '易碎平台崩塌消失、玩家下墜');
+  ok(p.state === 'flipping', '旋轉地板踩踏進入翻轉倒數（原版無易碎）');
+  const m2 = Engine.generateMap(1, 200, { difficulty:'hard' });
+  ok(!m2.rows.flatMap(r=>r.platforms).some(q=>q.type==='fragile'), '生成不再出現易碎平台');
 }
 // 8. 頂部尖刺扣血、掉出底部死亡、生命0死亡
 {
@@ -100,27 +100,42 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
 // 9. 樓層推進與難度
 {
   const g = fresh();
-  ok(Engine.difficultyAt(5).name === '新手' && Engine.difficultyAt(20).name === '普通' && Engine.difficultyAt(90).name === '極限' && Engine.difficultyAt(150).name === '無限', '難度分段正確');
+  ok(Engine.difficultyAt(1,'easy').name==='簡單' && Engine.difficultyAt(1,'normal').name==='普通' && Engine.difficultyAt(1,'hard').name==='困難' && Engine.difficultyAt(50,'hard').rise>Engine.difficultyAt(1,'hard').rise && Engine.difficultyAt(1,'hard').rise>Engine.difficultyAt(1,'easy').rise, '原版三難度+樓層漸快');
   const pl = g.players[0]; pl.hp = 12;
   for (let t = 0; t < 3600 && g.floor < 5; t++) { pl.hp = 12; pl.invincible = 10; Engine.step(g, [{}]); if (!pl.alive) break; }
   ok(g.floor >= 3, '樓層隨捲動推進 floor=' + g.floor);
 }
-// 10. 平台生成可通行（100 種子 x 長時間生成檢查相鄰平台可達）
+// 10. 地圖生成可通行（新版：安全主路線 + 物理模擬驗證 + 多層路徑圖）
 {
-  let allOk = true, checked = 0;
+  let allOk = true, rowsChecked = 0;
   for (let seed = 1; seed <= 100; seed++) {
-    const g = Engine.createGame({ seed: seed * 7919, players: [{ name: 'A', char: 'shige' }] });
-    const pl = g.players[0];
-    for (let t = 0; t < 1800; t++) {
-      pl.hp = 12; pl.invincible = 5; if (!pl.alive) { pl.alive = true; pl.y = 200; }
-      Engine.step(g, [{}]);
-      const ps = g.platforms.slice().sort((a, b) => a.y - b.y);
-      for (let i = 1; i < ps.length; i++) {
-        if (ps[i].y - ps[i - 1].y > 20) { checked++; if (!Engine.reachable(ps[i - 1], ps[i])) allOk = false; }
-      }
+    const m = Engine.generateMap(seed * 7919, 200, { floor: [1, 20, 45, 75, 120][seed % 5], playerCount: 1 + (seed % 6) });
+    const v = Engine.validateMap(m.rows);
+    rowsChecked += v.continuous;
+    if (!v.ok) allOk = false;
+    // 安全主路線不得是尖刺/彈簧/易碎（不可連續必須扣血、不可唯一路線被踩塌）
+    for (const r of m.rows) if (['spike', 'spring', 'fragile', 'flip'].includes(r.safe.type)) allOk = false;
+  }
+  ok(allOk && rowsChecked === 100 * 200, '地圖生成連續模擬驗證（100 Seed x 200 列全通過，檢查 ' + rowsChecked + ' 列）');
+  const m = Engine.generateMap(424242, 60, { floor: 90 });
+  const v = Engine.validateMap(m.rows, { graph: true });
+  ok(v.ok && v.graphPath >= 10, '可達性圖多層路徑 graphPath=' + v.graphPath + ' 列（>=10）');
+  // Seed 重現：同 Seed 同地圖、不同 Seed 不同地圖
+  const sig = mm => mm.rows.map(r => r.platforms.map(p => p.type + ':' + p.x + ':' + p.w).join(',')).join('|');
+  const a1 = Engine.generateMap(777, 80, {}), a2 = Engine.generateMap(777, 80, {}), b1 = Engine.generateMap(778, 80, {});
+  ok(sig(a1) === sig(a2) && sig(a1) !== sig(b1), '同 Seed 重現相同地圖、不同 Seed 地圖不同');
+  // 變化性：安全平台分佈左/中/右、額外平台與特殊種類存在
+  const thirds = [0, 0, 0]; let extras = 0, specials = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const mm = Engine.generateMap(seed * 104729, 200, { floor: 60 });
+    for (const r of mm.rows.slice(1)) {
+      thirds[Math.min(2, Math.floor((r.safe.x + r.safe.w / 2) / 128))]++;
+      extras += r.platforms.length - 1;
+      specials += r.platforms.filter(p => !p.safe && p.type !== 'normal').length;
     }
   }
-  ok(allOk && checked > 10000, '平台生成可通行路徑驗證（檢查 ' + checked + ' 對相鄰平台）');
+  ok(thirds.every(n => n > 400) && extras > 1000 && specials > 500,
+    '地圖變化性 左/中/右=' + thirds.join('/') + ' 額外平台=' + extras + ' 特殊=' + specials);
 }
 // 11. 高速下墜不穿透平台
 {
@@ -144,54 +159,67 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
   ok(a.tick === 600 && b.tick === 600 && c.tick === 600 && a.x === b.x && b.x === c.x,
     '60/120/144Hz 速度一致 ticks=' + [a.tick, b.tick, c.tick].join('/') + ' x=' + a.x);
 }
-// 13. 多人同場：6 人同平台、易碎共用、排名
+// 13. 多人同場：10 人同平台、出生分散、排名 1~10
 {
-  const players = CFG.styles.slice(0, 6).map((st, i) => ({ name: 'P' + (i + 1), char: st.id }));
+  const players = CFG.styles.slice(0, 10).map((st, i) => ({ name: 'P' + (i + 1), char: st.id }));
   const g = Engine.createGame({ seed: 999, players });
+  const xs = g.players.map(p => Math.round(p.x));
+  ok(g.players.length === 10 && new Set(xs).size === 10 && Math.min(...xs) >= CFG.world.wall && Math.max(...xs) <= CFG.world.w - CFG.world.wall - CFG.player.w,
+    '10 人同場建立、出生位置分散不重疊 x=' + xs.join(','));
   for (let t = 0; t < 120; t++) Engine.step(g, players.map(() => ({})));
-  ok(g.players.length === 6, '6 人同場建立');
   const snap = Engine.snapshot(g);
-  ok(snap.players.length === 6 && snap.platforms.length > 5, '快照含 6 玩家與共用平台');
+  ok(snap.players.length === 10 && snap.platforms.length > 5, '快照含 10 玩家與共用平台');
   const rank = Engine.ranking(g);
-  ok(rank.length === 6 && rank[0].rank === 1, '排名產生 1~6 名');
-  ok(new Set(snap.players.map(p => p.char)).size === 6, '6 人不同造型快照同步 ' + snap.players.map(p => p.char).join('/'));
+  ok(rank.length === 10 && rank[0].rank === 1 && rank[9].rank === 10, '排名產生 1~10 名');
+  ok(new Set(snap.players.map(p => p.char)).size === 10, '10 人不同造型快照同步 ' + snap.players.map(p => p.char).join('/'));
 }
 // 14. 精靈圖完整性：11 動作、每格 14x17、6 像素配色、7 款造型、大頭姿勢檔齊全
 {
   const fs = require('fs'), path = require('path');
-  let good = Sprites.ACTIONS.length === 11 && CFG.characters.length === 6 && CFG.styles.length === 7;
+  let good = Sprites.ACTIONS.length === 11 && CFG.characters.length === 10 && CFG.styles.length === 15 && CFG.characters[0].name==='1P 黃' && CFG.characters[1].name==='2P 綠' && !CFG.isStyle('pixel') && !CFG.isStyle('shige');
   for (const a of Sprites.ACTIONS) for (const f of Sprites.FRAMES[a]) {
     if (f.length !== 17 || f.some(r => r.length !== 14)) good = false;
   }
-  ok(good, '11 種逐影格動作 x 14x17 像素圖、6 像素配色、7 款造型完整');
+  ok(good, '11 種逐影格動作 x 14x17、經典10配色+14自訂共15款（師哥/像素已移除）');
   // 大頭 6 款 x 11 動作對應姿勢檔都存在（含死亡 down、失敗 lose）
   let filesOk = true, checked = 0;
   for (const st of CFG.styles) {
-    if (st.id === 'pixel') continue;
+    if (st.id === 'classic') continue;
     for (const a of Sprites.ACTIONS) for (const pose of Sprites.BIG_POSES[a]) {
       checked++;
       if (!fs.existsSync(path.join(__dirname, '..', 'public', 'assets', 'chars', st.id, pose + '.png'))) filesOk = false;
     }
   }
-  ok(filesOk, '大頭 6 款 x 11 動作姿勢檔齊全（檢查 ' + checked + ' 處對應，含死亡/失敗）');
+  ok(filesOk, '大頭 14 款 x 11 動作姿勢檔齊全（檢查 ' + checked + ' 處對應，含死亡/失敗）');
 }
 // 14b. 造型清洗：合法保留、非法回預設、舊數字轉像素；造型不影響物理
 {
   const g = Engine.createGame({ seed: 5, players: [
-    { name: 'A', char: 'banana' }, { name: 'B', char: 'hacker' }, { name: 'C', char: 3 }, { name: 'D' },
+    { name: 'A', char: 'banana' }, { name: 'B', char: 'shige' }, { name: 'C', char: 3 }, { name: 'D' },
   ] });
-  ok(g.players.map(p => p.char).join('/') === 'banana/shige/pixel/shige',
-    '造型清洗 合法保留/非法回預設/舊數字轉像素：' + g.players.map(p => p.char).join('/'));
-  const g1 = Engine.createGame({ seed: 77, players: [{ name: 'A', char: 'shige' }] });
+  ok(g.players.map(p => p.char).join('/') === 'banana/classic/classic/classic',
+    '造型清洗 合法保留/非法與舊像素與數字皆 fallback 經典人物：' + g.players.map(p => p.char).join('/'));
+  const g1 = Engine.createGame({ seed: 77, players: [{ name: 'A', char: 'helmet' }] });
   const g2 = Engine.createGame({ seed: 77, players: [{ name: 'A', char: 'banana' }] });
   for (let t = 0; t < 600; t++) { Engine.step(g1, [{ right: t % 120 < 60 }]); Engine.step(g2, [{ right: t % 120 < 60 }]); }
   const p1 = g1.players[0], p2 = g2.players[0];
   ok(p1.x === p2.x && p1.y === p2.y && p1.hp === p2.hp && g1.floor === g2.floor,
     '不同造型物理完全相同 x=' + p1.x.toFixed(1) + ' hp=' + p1.hp);
 }
+// 14c. 旋轉地板（翻轉階）：踩踏觸發翻轉倒數、翻完消失玩家掉落；可開關停用
+{
+  const g = fresh(); const pl = g.players[0]; pl.y = 200;
+  const p = placeOn(g, 'flip');
+  for (let t = 0; t < 30 && pl.standing == null; t++) Engine.step(g, [{}]);
+  ok(p.state === 'flipping' && p.timer > 0, '旋轉地板踩踏觸發翻轉倒數 timer=' + p.timer);
+  for (let t = 0; t < CFG.physics.flipTicks + 5; t++) Engine.step(g, [{}]);
+  ok(!g.platforms.includes(p) && pl.standing == null, '旋轉地板翻完消失、玩家掉落');
+  const m = Engine.generateMap(42, 100, { floor: 80, disabledTypes: ['flip'] });
+  ok(!m.rows.flatMap(r => r.platforms).some(q => q.type === 'flip'), '旋轉地板可開關停用（disabledTypes）');
+}
 // 15. 百層模式到 B100 結算
 {
-  const g = Engine.createGame({ seed: 7, players: [{ name: 'A', char: 'pixel' }], maxFloor: 100, riseScale: 60 });
+  const g = Engine.createGame({ seed: 7, players: [{ name: 'A', char: 'helmet' }], maxFloor: 100, riseScale: 60 });
   const pl = g.players[0];
   for (let t = 0; t < 20000 && !g.over; t++) { pl.hp = 12; pl.invincible = 5; if (!pl.alive) { pl.alive = true; pl.y = 200; pl.vy = 0; } Engine.step(g, [{}]); }
   ok(g.over && g.floor >= 100, '百層挑戰到 B100 結算 floor=' + g.floor);

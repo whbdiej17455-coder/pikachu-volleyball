@@ -1,7 +1,7 @@
 {
  "name": "donghe-stairs",
  "version": "0.1.0",
- "description": "東和下樓梯 1~6人即時連線（clean-room，私人非商業）",
+ "description": "東和下樓梯 1~10人即時連線（clean-room，私人非商業）",
  "main": "server.js",
  "directories": {
   "test": "test"
