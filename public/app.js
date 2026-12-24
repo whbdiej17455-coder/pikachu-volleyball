@@ -4,11 +4,12 @@ const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 let myChar = CFG.sanitizeStyle(localStorage.getItem('dh_char') || CFG.defaultStyle);
+if (localStorage.getItem('dh_char') !== myChar) localStorage.setItem('dh_char', myChar); // 舊師哥/像素選擇自動 fallback 預設並寫回
 const sheets = CFG.characters.map(c => Sprites.buildSheets(c, 2)); // 像素款 28x34，配色依席位
 // 大頭小身體 sprite 預載（6 款 x 9 姿勢，128x128 朝右、腳底對齊底邊）
 const bigImgs = {};
 for (const st of CFG.styles) {
-  if (st.id === 'pixel') continue;
+  if (st.id === 'classic') continue;
   bigImgs[st.id] = {};
   for (const pose of ['idle', 'walk1', 'walk2', 'jump', 'power', 'dive', 'down', 'win', 'lose']) {
     const img = new Image();
@@ -17,7 +18,7 @@ for (const st of CFG.styles) {
   }
 }
 function styleColor(charId, idx) {
-  return charId === 'pixel' ? CFG.characters[idx % 6].main : CFG.styleOf(charId).main;
+  return charId === 'classic' ? CFG.characters[idx % 10].main : CFG.styleOf(charId).main;
 }
 // 選人物卡片（大廳 + 房間準備畫面共用，選擇記 localStorage、房間內即時同步）
 function buildCharPicker(elId) {
@@ -26,7 +27,7 @@ function buildCharPicker(elId) {
     const b = document.createElement('button');
     b.dataset.char = st.id;
     b.title = st.name;
-    if (st.id === 'pixel') {
+    if (st.id === 'classic') {
       const mini = document.createElement('canvas'); mini.width = 28; mini.height = 34;
       mini.getContext('2d').drawImage(sheets[0].idle[0], 0, 0);
       b.appendChild(mini);
@@ -112,6 +113,7 @@ function bindTouch(el, side) {
   el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off);
   el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
 }
+addEventListener('blur',()=>{keys.left=keys.right=false;}); document.addEventListener('visibilitychange',()=>{if(document.hidden)keys.left=keys.right=false;});
 bindTouch($('btnL'), 'left'); bindTouch($('btnR'), 'right');
 cv.addEventListener('pointerdown', e => {
   const r = cv.getBoundingClientRect();
@@ -121,7 +123,68 @@ cv.addEventListener('pointerdown', e => {
 
 // ---------- 遊戲狀態 ----------
 let playing = false, paused = false, localGame = null, raf = null, lastTs = 0, acc = 0;
-let snap = null, prevSnap = null, snapAt = 0, myIdx = 0, isMP = false, startWall = 0;
+let snap = null, prevSnap = null, snapAt = 0, prevSnapAt = 0, myIdx = 0, isMP = false, startWall = 0;
+let prevLocalSnap = null, pred = null, predAcc = 0, lastInputSent = '', lastInputAt = 0;
+// 快照插值：物理固定 60Hz、渲染以 alpha 在前後快照間平滑移動（平台/角色不跳格）
+function interpSnap(a, b, alpha) {
+  if (!a || a === b || alpha >= 1) return b;
+  if (alpha <= 0) return a;
+  const platY = new Map(a.platforms.map(p => [p.id, p.y]));
+  return Object.assign({}, b, {
+    tick: a.tick + (b.tick - a.tick) * alpha,
+    platforms: b.platforms.map(p => platY.has(p.id) ? Object.assign({}, p, { y: platY.get(p.id) + (p.y - platY.get(p.id)) * alpha }) : p),
+    players: b.players.map((p, i) => {
+      const q = a.players[i];
+      return q ? Object.assign({}, p, { x: q.x + (p.x - q.x) * alpha, y: q.y + (p.y - q.y) * alpha }) : p;
+    }),
+  });
+}
+// 連線本地預測：自己角色不等伺服器快照，依輸入即時以同物理參數推進，校正時平滑收斂
+function predStep(dtMs) {
+  if (!pred || !snap) return;
+  predAcc += dtMs;
+  const rise = snap.rise || Engine.difficultyAt(snap.floor, snap.difficulty).rise;
+  const elapsedTicks = (performance.now() - snapAt) / TICK_MS;
+  while (predAcc >= TICK_MS) {
+    predAcc -= TICK_MS;
+    const PH = CFG.physics;
+    const standingPlat = pred.standing != null ? snap.platforms.find(p => p.id === pred.standing) : null;
+    const onGround = !!standingPlat;
+    const accel = PH.moveAccel * (onGround ? 1 : PH.airControl);
+    if (keys.left && !keys.right) { pred.vx -= accel; pred.dir = -1; }
+    else if (keys.right && !keys.left) { pred.vx += accel; pred.dir = 1; }
+    else { const dec = onGround ? PH.moveDecel : PH.moveDecel * 0.35; pred.vx = Math.abs(pred.vx) <= dec ? 0 : pred.vx - Math.sign(pred.vx) * dec; }
+    pred.vx = Math.max(-PH.maxMove, Math.min(PH.maxMove, pred.vx));
+    let dx = pred.vx;
+    if (onGround && (standingPlat.type === 'convL' || standingPlat.type === 'convR')) dx += standingPlat.type === 'convL' ? -PH.conveyorSpeed : PH.conveyorSpeed;
+    pred.x += dx;
+    pred.x = Math.max(CFG.world.wall, Math.min(CFG.world.w - CFG.world.wall - CFG.player.w, pred.x));
+    if (onGround) {
+      pred.y = (standingPlat.y - rise * elapsedTicks) - CFG.player.h; pred.vy = 0;
+      const overlap = pred.x + CFG.player.w > standingPlat.x + 2 && pred.x < standingPlat.x + standingPlat.w - 2;
+      if (!overlap) { pred.standing = null; pred.vy = 0.5; }
+    } else {
+      const prevBottom = pred.y + CFG.player.h;
+      pred.vy = Math.min(PH.maxFall, pred.vy + PH.gravity);
+      pred.y += pred.vy;
+      const newBottom = pred.y + CFG.player.h;
+      if (pred.vy >= 0) {
+        let landed = null;
+        for (const p of snap.platforms) {
+          if (p.state === 'gone') continue;
+          const py = p.y - rise * elapsedTicks;
+          const overlapX = pred.x + CFG.player.w > p.x + 2 && pred.x < p.x + p.w - 2;
+          if (overlapX && prevBottom <= py + rise + 1 && newBottom >= py) if (!landed || py < landed.py) landed = { p, py };
+        }
+        if (landed) {
+          if (landed.p.type === 'spike') { pred.vy = PH.spikeBounceVy; pred.y = landed.py - CFG.player.h; }
+          else if (landed.p.type === 'spring') { pred.vy = PH.springVy; pred.y = landed.py - CFG.player.h; }
+          else { pred.standing = landed.p.id; pred.y = landed.py - CFG.player.h; pred.vy = 0; }
+        }
+      }
+    }
+  }
+}
 const TICK_MS = 1000 / CFG.tickHz;
 
 function aiInput(game, pl) {
@@ -164,6 +227,8 @@ function aiInput(game, pl) {
   return { left: pl.vx > wantVx + 0.3, right: pl.vx < wantVx - 0.3 };
 }
 
+function selectedDifficulty(){ const el=$('diffSel'); return CFG.sanitizeDifficulty(el?el.value:'normal'); }
+function disabledTypes(){ const out=[]; if($('togConv')&&!$('togConv').checked)out.push('convL','convR'); if($('togSpring')&&!$('togSpring').checked)out.push('spring'); if($('togFlip')&&!$('togFlip').checked)out.push('flip'); return out; }
 function startLocal() {
   const name = $('nick').value.trim() || '玩家1';
   localStorage.setItem('dh_nick', name);
@@ -173,7 +238,10 @@ function startLocal() {
   const pool = CFG.styles.map(s => s.id).filter(id => id !== myChar)
     .sort(() => Math.random() - 0.5);
   for (let i = 0; i < aiCount; i++) players.push({ name: 'AI' + (i + 1), char: pool[i % pool.length], ai: true });
-  localGame = Engine.createGame({ players, maxFloor: $('modeSel').value === 'hundred' ? 100 : 0 });
+  const seedParam = new URLSearchParams(location.search).get('seed');
+  const seedOpt = seedParam != null && seedParam !== '' && isFinite(+seedParam) ? { seed: (+seedParam) >>> 0 } : {};
+  localGame = Engine.createGame(Object.assign(seedOpt, { players, difficulty: selectedDifficulty(), disabledTypes: disabledTypes(), maxFloor: $('modeSel').value === 'hundred' ? 100 : 0 }));
+  console.log('[東和下樓梯] 本局 Seed:', localGame.seed);
   isMP = false; myIdx = 0; snap = null;
   beginPlay();
 }
@@ -187,6 +255,7 @@ function beginPlay() {
 }
 function loop(ts) {
   if (!playing) return;
+  window.__dhFps = window.__dhFps ? window.__dhFps*0.9 + (1000/Math.max(1,ts-(window.__dhLastTs||ts)))*0.1 : 60; window.__dhLastTs=ts;
   raf = requestAnimationFrame(loop);
   let dt = ts - lastTs; lastTs = ts;
   if (dt > 250) dt = 250;
@@ -199,20 +268,37 @@ function loop(ts) {
       handleEvents(localGame.events.splice(0));
       if (localGame.over) { endLocal(); break; }
     }
-    render(Engine.snapshot(localGame));
+    const curSnap = Engine.snapshot(localGame);
+    render(interpSnap(prevLocalSnap, curSnap, Math.min(1, acc / TICK_MS)));
+    prevLocalSnap = curSnap;
   } else if (isMP && snap) {
-    wsSend({ type: 'input', left: keys.left, right: keys.right, seq: ++inputSeq });
-    render(snap);
+    const inputKey = (keys.left ? 'L' : '') + (keys.right ? 'R' : '');
+    if (inputKey !== lastInputSent || ts - lastInputAt > 100) {
+      lastInputSent = inputKey; lastInputAt = ts;
+      wsSend({ type: 'input', left: keys.left, right: keys.right, seq: ++inputSeq });
+    }
+    predStep(dt);
+    // 遠端玩家：80ms 插值緩衝平滑移動；自己用本地預測即時反應
+    const span = Math.max(1, snapAt - prevSnapAt);
+    const alpha = Math.max(0, Math.min(1, (ts - 80 - prevSnapAt) / span));
+    const view = interpSnap(prevSnap, snap, alpha);
+    if (pred && view.players[myIdx]) {
+      view.players = view.players.map((p, i) => i === myIdx
+        ? Object.assign({}, p, { x: pred.x, y: pred.y, vx: pred.vx, vy: pred.vy, dir: pred.dir, standing: pred.standing }) : p);
+    }
+    render(view);
   }
 }
+let lastSfxAt={};
 function handleEvents(events) {
+  events = events.filter(e=>{ const now=Date.now(); if(now-(lastSfxAt[e.type]||0)<70) return false; lastSfxAt[e.type]=now; return true; });
   for (const e of events) {
     if (e.type === 'land' && e.player === myIdx) SFX.land();
     if (e.type === 'heal' && e.player === myIdx) SFX.heal();
     if (e.type === 'hurt' && e.player === myIdx) SFX.hurt();
     if (e.type === 'spring' && e.player === myIdx) SFX.spring();
     if (e.type === 'crack') SFX.crack();
-    if (e.type === 'collapse') SFX.collapse();
+    if (e.type === 'collapse' || e.type === 'flip') SFX.collapse();
     if (e.type === 'death') SFX.death();
   }
 }
@@ -228,8 +314,8 @@ function endLocal() {
 }
 function poseImgHtml(charId, action, idx) {
   // 結算姿勢圖：大頭款用 sprite、像素款用圖集 dataURL（勝利/失敗動作每款都有）
-  if (charId === 'pixel')
-    return `<img src="${sheets[idx % 6][action][0].toDataURL()}" style="width:26px;height:32px;image-rendering:pixelated;vertical-align:middle" alt="">`;
+  if (charId === 'classic')
+    return `<img src="${sheets[idx % 10][action][0].toDataURL()}" style="width:26px;height:32px;image-rendering:pixelated;vertical-align:middle" alt="">`;
   const pose = (Sprites.BIG_POSES[action] || ['idle'])[0];
   return `<img src="assets/chars/${charId}/${pose}.png" style="width:34px;height:34px;object-fit:contain;vertical-align:middle" alt="">`;
 }
@@ -300,6 +386,15 @@ function drawPlatform(p, tick) {
       ctx.stroke();
     }
     if (p.state === 'cracking' && p.timer <= 8) px(x, y, w, 2, '#ef4444');
+  } else if (p.type === 'flip') {
+    // 旋轉地板（回る床）：踩踏後翻轉，依倒數進度繞中心軸翻面壓扁
+    const prog = p.state === 'flipping' ? 1 - Math.max(0, p.timer) / CFG.physics.flipTicks : 0;
+    const squash = Math.abs(Math.cos(prog * Math.PI));
+    const fh = Math.max(2, h * squash), fy = y + (h - fh) / 2;
+    px(x, fy, w, fh, '#7c3aed'); px(x, fy, w, Math.min(3, fh), '#c4b5fd');
+    ctx.fillStyle = '#ede9fe'; ctx.font = 'bold 9px system-ui'; ctx.textAlign = 'center';
+    if (squash > 0.35) ctx.fillText('↻', x + w / 2, fy + fh - 2);
+    if (p.state === 'flipping' && p.timer <= 10) px(x, fy, w, 2, '#ef4444');
   } else if (p.type === 'spring') {
     px(x, y + 2, w, 5, '#dc2626'); px(x, y + 2, w, 2, '#fca5a5');
     ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.beginPath();
@@ -362,11 +457,11 @@ function render(s) {
     const feetY = p.y + CFG.player.h; // 腳底基準與碰撞盒一致（造型不影響物理）
     let DW, DH, dy;
     if (p.invincible > 0 && p.alive && Math.floor(s.tick / 4) % 2 === 0) ctx.globalAlpha = 0.35;
-    if (p.char === 'pixel') {
-      const frames = sheets[p.idx % 6][action]; // 像素配色依席位 1P~6P
+    if (p.char === 'classic') {
+      const frames = sheets[p.idx % 10][action]; // 經典配色依席位 1P~10P（1P黃2P綠）
       const frame = frames[Math.floor(s.tick / (60 / fps)) % frames.length];
-      DW = 34; DH = 41; dy = Math.round(feetY - DH);
-      const dx = Math.round(p.x + CFG.player.w / 2 - DW / 2);
+      DW = 34; DH = 41; dy = feetY - DH;
+      const dx = p.x + CFG.player.w / 2 - DW / 2;
       ctx.save();
       if (p.dir < 0) { ctx.translate(dx + DW, dy); ctx.scale(-1, 1); ctx.drawImage(frame, 0, 0, DW, DH); }
       else ctx.drawImage(frame, dx, dy, DW, DH);
@@ -379,8 +474,8 @@ function render(s) {
       let squash = 1;
       if (action === 'land') squash = 0.86;
       if (action === 'bounce') squash = 1.06;
-      DH = Math.round(DH * squash); dy = Math.round(feetY - DH);
-      let dx = Math.round(p.x + CFG.player.w / 2 - DW / 2);
+      DH = DH * squash; dy = feetY - DH;
+      let dx = p.x + CFG.player.w / 2 - DW / 2;
       if (action === 'hurt') dx += (s.tick % 2 ? 1 : -1); // 受傷震動
       if (img && img.complete && img.naturalWidth) {
         ctx.save();
@@ -426,6 +521,8 @@ function render(s) {
   const sec = Math.floor((Date.now() - startWall) / 1000);
   $('hudTime').textContent = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
   $('hudAlive').textContent = '存活 ' + s.players.filter(p => p.alive).length + '/' + s.players.length;
+  if (!isMP && s.seed != null) $('hudPing').textContent = 'Seed ' + s.seed;
+  if (window.__dhDebug) { const el=$('debugBox'); if(el){ const me=s.players[myIdx]||{}; el.style.display='block'; el.textContent='DEBUG FPS '+Math.round(window.__dhFps||0)+' tick '+s.tick+' seed '+s.seed+' diff '+(s.difficulty||'')+' rise '+((s.rise||0).toFixed(2))+' ping '+(pingMs==null?'-':pingMs)+' me x'+Math.round(me.x||0)+' y'+Math.round(me.y||0)+' vx'+(me.vx||0)+' vy'+(me.vy||0)+' plats '+s.platforms.length+' gen '+(s.genStats?JSON.stringify(s.genStats):''); } }
   $('playersHud').innerHTML = s.players.map(p =>
     `<div class="ph" style="border-left:4px solid ${styleColor(p.char, p.idx)}">${CFG.styleOf(p.char).icon} ${p.idx + 1}P ${escapeHtml(p.name)} ${p.alive ? '❤️' + Math.max(0, p.hp) + '/12' : '💀 B' + p.bestFloor}</div>`).join('');
 }
@@ -449,7 +546,13 @@ function connectWS(cb) {
       myIdx = room.players.findIndex(p => p.id === myId);
       beginPlay();
     } else if (m.type === 'snapshot') {
-      prevSnap = snap; snap = m.snap; snapAt = performance.now();
+      prevSnap = snap; prevSnapAt = snapAt; snap = m.snap; snapAt = performance.now();
+      const auth = snap.players[myIdx];
+      if (auth) {
+        if (!pred || Math.abs(pred.x - auth.x) > 28 || Math.abs(pred.y - auth.y) > 36 || !auth.alive)
+          pred = { x: auth.x, y: auth.y, vx: auth.vx, vy: auth.vy, dir: auth.dir, standing: auth.standing };
+        else { pred.x += (auth.x - pred.x) * 0.35; pred.y += (auth.y - pred.y) * 0.35; pred.standing = auth.standing; }
+      }
       handleEvents(snap.events || []);
       if (snap.over) { /* result 隨後到 */ }
     } else if (m.type === 'result') {
@@ -471,7 +574,8 @@ function showRoom() {
   $('roomBox').style.display = 'block';
   $('roomCode').textContent = room.code;
   $('roomLink').textContent = '邀請連結：' + location.origin + '/?room=' + room.code;
-  $('seats').innerHTML = Array.from({ length: 6 }, (_, i) => {
+  $('roomPwState').textContent = (room.hasPassword ? '🔒 本房間有 4 位數字密碼，朋友加入時要輸入' : '本房間未設密碼') + '｜難度：' + CFG.difficulties[CFG.sanitizeDifficulty(room.settings&&room.settings.difficulty)].name;
+  $('seats').innerHTML = Array.from({ length: 10 }, (_, i) => {
     const p = room.players[i];
     return p
       ? `<div class="seat"><span>${i + 1}P ${CFG.styleOf(p.char).icon} ${escapeHtml(p.name)}（${CFG.styleOf(p.char).name}）${p.isHost ? ' 👑房主' : ''}${p.id === myId ? '（你）' : ''}${p.connected ? '' : '（斷線）'}</span><span>${p.ready ? '✅ 已準備' : '⏳ 未準備'}</span></div>`
@@ -484,16 +588,25 @@ function showRoom() {
   $('btnStart').style.display = room.hostId === myId ? 'block' : 'none';
   $('btnStart').disabled = room.players.length < 1;
 }
+// 房間密碼：簡單 4 位數字（與網站入口密碼、6 位房間代碼不同）；輸入自動只留數字、限 4 碼
+for (const id of ['createPw', 'joinPw']) {
+  $(id).addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); });
+}
+function validRoomPw(v) { return v === '' || /^\d{4}$/.test(v); }
 $('btnCreate').onclick = () => {
+  const roomPassword = $('createPw').value.trim();
+  if (!validRoomPw(roomPassword)) { $('lobbyMsg').textContent = '房間密碼須為 4 位數字（或留空不設）'; return; }
   const name = $('nick').value.trim() || '玩家1';
   localStorage.setItem('dh_nick', name);
-  connectWS(() => wsSend({ type: 'create', name, char: myChar, mode: $('modeSel').value }));
+  connectWS(() => wsSend({ type: 'create', name, char: myChar, mode: $('modeSel').value, difficulty: selectedDifficulty(), disabledTypes: disabledTypes(), roomPassword: roomPassword || undefined }));
 };
 $('btnJoin').onclick = () => {
   const code = $('joinCode').value.trim().toUpperCase();
   if (code.length !== 6) { $('lobbyMsg').textContent = '請輸入 6 位房間代碼'; return; }
+  const roomPassword = $('joinPw').value.trim();
+  if (!validRoomPw(roomPassword)) { $('lobbyMsg').textContent = '房間密碼須為 4 位數字'; return; }
   const name = $('nick').value.trim() || '玩家';
-  connectWS(() => wsSend({ type: 'join', code, name, char: myChar, token: localStorage.getItem('dh_token_' + code) || undefined }));
+  connectWS(() => wsSend({ type: 'join', code, name, char: myChar, roomPassword: roomPassword || undefined, token: localStorage.getItem('dh_token_' + code) || undefined }));
 };
 $('btnReady').onclick = () => {
   const me = room && room.players.find(p => p.id === myId);
@@ -504,6 +617,7 @@ $('btnLeaveRoom').onclick = () => { wsSend({ type: 'leave' }); room = null; back
 
 // 邀請連結 ?room=CODE 自動填入；?demo=1 自動開 AI 局（截圖/展示）；?autotest=1 頁內自動測試
 const params = new URLSearchParams(location.search);
+window.__dhDebug = !!params.get('debug');
 if (params.get('room')) $('joinCode').value = params.get('room').toUpperCase();
 if (params.get('char') && CFG.isStyle(params.get('char'))) selectChar(params.get('char'));
 if (params.get('demo')) { $('aiSel').value = '3'; $('nick').value = '國老大'; window.__demoAI = true; startLocal(); }

@@ -4,12 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>東和下樓梯</title>
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="東和下樓梯">
-<meta property="og:title" content="東和下樓梯 連線版">
-<meta property="og:description" content="1~6人即時連線下樓梯，選人物、開房間，點連結來玩，私人遊玩。">
-<meta property="og:image" content="/public/assets/chars/shige/idle.png">
-<link rel="manifest" href="/public/manifest.webmanifest">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:#0b1120;color:#e2e8f0;overflow-x:hidden}
@@ -29,7 +23,7 @@ label{font-size:13px;color:#94a3b8;display:block;margin-top:10px}
 .chars img{width:44px;height:44px;object-fit:contain;display:block;margin:0 auto}
 #gameBox{display:none;text-align:center}
 #hud{display:flex;justify-content:space-between;gap:6px;font-size:14px;margin:6px 0;flex-wrap:wrap}
-#playersHud{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;font-size:12px;margin-bottom:6px}
+#playersHud{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;font-size:11px;margin-bottom:6px}
 .ph{background:#16213a;border-radius:8px;padding:4px 6px;text-align:left;white-space:nowrap;overflow:hidden}
 canvas#cv{width:min(96vw,430px);aspect-ratio:384/512;image-rendering:pixelated;background:#10182e;border-radius:10px;touch-action:none;user-select:none;-webkit-user-select:none}
 .touch{display:flex;gap:10px;margin-top:8px}
@@ -46,13 +40,13 @@ a{color:#fbbf24}
 <body>
 <div id="wrap">
   <h1>🏢 東和下樓梯</h1>
-  <div class="sub">1～6 人即時連線・私人非商業遊玩・美術程式 clean-room 重繪重實作</div>
+  <div class="sub">1～10 人即時連線・私人非商業遊玩・美術程式 clean-room 重繪重實作</div>
 
   <div id="lobby">
     <div class="card">
       <label>暱稱</label>
       <input id="nick" maxlength="12" placeholder="輸入暱稱">
-      <label>🧑 選人物（能力相同，只有外觀不同；輸了也一樣有動作）</label>
+      <label>🧑 選人物（經典10配色＋14款自訂，能力相同；輸了也一樣有動作）</label>
       <div class="chars" id="chars"></div>
       <label>模式</label>
       <select id="modeSel">
@@ -60,20 +54,29 @@ a{color:#fbbf24}
         <option value="hundred">百層挑戰（到 B100 結算）</option>
         <option value="survival">多人生存（最後存活獲勝）</option>
       </select>
+      <label>難度（原版三難度）</label>
+      <select id="diffSel"><option value="easy">簡單</option><option value="normal" selected>普通</option><option value="hard">困難</option></select>
+      <label style="display:inline"><input type="checkbox" id="togConv" checked style="width:auto"> 輸送帶</label>
+      <label style="display:inline"><input type="checkbox" id="togSpring" checked style="width:auto"> 跳躍台</label>
+      <label style="display:inline"><input type="checkbox" id="togFlip" checked style="width:auto"> 旋轉地板</label>
       <label>AI 對手人數（單機練習用）</label>
-      <select id="aiSel"><option value="0">0（單人經典）</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+      <select id="aiSel"><option value="0">0（單人經典）</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
       <button id="btnSingle">▶ 單人 / AI 練習開始</button>
     </div>
     <div class="card">
-      <button id="btnCreate" class="secondary">👥 建立多人房間（1～6 人）</button>
+      <label>房間密碼（選填，簡單 4 位數字；留空=不設密碼）</label>
+      <input id="createPw" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" placeholder="例如 1234">
+      <button id="btnCreate" class="secondary">👥 建立多人房間（1～10 人）</button>
       <label>輸入 6 位房間代碼加入</label>
       <input id="joinCode" maxlength="6" placeholder="例如 ABC234" style="text-transform:uppercase">
+      <label>房間密碼（房主有設才填，4 位數字）</label>
+      <input id="joinPw" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off" placeholder="4 位數字">
       <button id="btnJoin" class="secondary">加入房間</button>
       <div id="lobbyMsg" class="note"></div>
     </div>
     <div class="card note">
       <b>操作說明</b>：← → 或 A / D 左右移動（沒有跳躍鍵，靠自然下墜）；手機按住畫面左/右半邊或下方大按鍵。
-      踩非刺平台 +1 生命、尖刺平台與頂部尖刺 -5、掉出底部死亡。易碎平台踩後會崩塌、彈簧會把你彈起、輸送帶會帶你移動。Esc 開選單。<br>
+      踩非刺平台 +1 生命、尖刺平台與頂部尖刺 -5、掉出底部死亡。旋轉地板踩後會翻轉、彈簧會把你彈起、輸送帶會帶你移動。Esc 開選單。<br>
       <a href="anim-test.html">角色動畫測試頁</a>・<label style="display:inline"><input type="checkbox" id="sndChk" checked style="width:auto"> 音效</label>
       <label style="display:inline"><input type="checkbox" id="bgmChk" style="width:auto"> 背景音樂</label>
     </div>
@@ -83,6 +86,7 @@ a{color:#fbbf24}
     <div class="card">
       <div style="font-size:20px">房間代碼：<b id="roomCode" style="letter-spacing:3px;color:#fbbf24"></b></div>
       <div class="note" id="roomLink"></div>
+      <div class="note" id="roomPwState"></div>
       <div id="seats"></div>
       <label>🧑 選人物（比賽開始前可改，大家都看得到）</label>
       <div class="chars" id="roomChars"></div>
@@ -95,7 +99,7 @@ a{color:#fbbf24}
 
   <div id="gameBox">
     <div id="hud"><span id="hudFloor">B1</span><span id="hudTime">00:00</span><span id="hudAlive"></span><span id="hudPing"></span></div>
-    <div id="playersHud"></div>
+    <div id="playersHud"></div><div id="debugBox" class="note" style="display:none;text-align:left;word-break:break-all"></div>
     <canvas id="cv" width="384" height="512"></canvas>
     <div class="touch"><button id="btnL" class="secondary">◀ 左</button><button id="btnR" class="secondary">右 ▶</button></div>
     <button id="btnQuit" class="secondary">離開本局</button>

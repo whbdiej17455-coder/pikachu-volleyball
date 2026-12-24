@@ -14,7 +14,7 @@ label{font-size:13px;color:#94a3b8}
 </head>
 <body>
 <h1>角色動畫測試頁</h1>
-<p><a href="/" style="color:#fbbf24">← 回遊戲大廳</a>　逐影格檢查：選人物（6 款大頭＋東和像素 6 配色）、選動作，可播放/暫停/逐格/鏡像/格線。</p>
+<p><a href="/" style="color:#fbbf24">← 回遊戲大廳</a>　逐影格檢查：選人物（14 款大頭＋經典人物 10 配色）、選動作，可播放/暫停/逐格/鏡像/格線。</p>
 <div id="chars"></div>
 <div id="palettes"></div>
 <div id="actions"></div>
@@ -41,11 +41,11 @@ label{font-size:13px;color:#94a3b8}
 <script>
 const CFG = window.DHConfig, Sprites = window.DHSprites;
 const NAMES = { idle:'待機', walk:'向右走路', run:'向右奔跑', fall:'自由落下', land:'踩到平台', bounce:'平台彈跳', hurt:'受到傷害', heal:'生命恢復', death:'角色死亡', win:'勝利', lose:'失敗' };
-let styleId = 'shige', palIdx = 0, action = 'walk', frame = 0, playing = true, mirror = false, last = 0;
+let styleId = CFG.defaultStyle, palIdx = 0, action = 'walk', frame = 0, playing = true, mirror = false, last = 0;
 let sheets = CFG.characters.map(c => Sprites.buildSheets(c, 2));
 const bigImgs = {};
 for (const st of CFG.styles) {
-  if (st.id === 'pixel') continue;
+  if (st.id === 'classic') continue;
   bigImgs[st.id] = {};
   for (const pose of ['idle','walk1','walk2','jump','power','dive','down','win','lose']) {
     const img = new Image(); img.src = 'assets/chars/' + st.id + '/' + pose + '.png';
@@ -53,16 +53,16 @@ for (const st of CFG.styles) {
   }
 }
 const $ = id => document.getElementById(id);
-function frameCount(a) { return styleId === 'pixel' ? Sprites.FRAMES[a].length : Sprites.BIG_POSES[a].length; }
+function frameCount(a) { return styleId === 'classic' ? Sprites.FRAMES[a].length : Sprites.BIG_POSES[a].length; }
 function frameImg(a, i) {
-  if (styleId === 'pixel') return sheets[palIdx][a][i % Sprites.FRAMES[a].length];
+  if (styleId === 'classic') return sheets[palIdx][a][i % Sprites.FRAMES[a].length];
   const poses = Sprites.BIG_POSES[a];
   return bigImgs[styleId][poses[i % poses.length]];
 }
 CFG.styles.forEach(st => {
   const b = document.createElement('button'); b.textContent = st.icon + ' ' + st.name; b.dataset.char = st.id;
   if (st.id === styleId) b.classList.add('sel');
-  b.onclick = () => { styleId = st.id; frame = 0; [...$('chars').children].forEach(x => x.classList.toggle('sel', x.dataset.char === st.id)); $('palettes').style.display = st.id === 'pixel' ? 'block' : 'none'; refreshActionLabels(); drawSheet(); };
+  b.onclick = () => { styleId = st.id; frame = 0; [...$('chars').children].forEach(x => x.classList.toggle('sel', x.dataset.char === st.id)); $('palettes').style.display = st.id === 'classic' ? 'block' : 'none'; refreshActionLabels(); drawSheet(); };
   $('chars').appendChild(b);
 });
 CFG.characters.forEach((c, i) => {
@@ -108,7 +108,7 @@ function loop(ts) {
   ctx.save();
   if (mirror) { ctx.translate(224, 0); ctx.scale(-1, 1); }
   if (img && (img.complete === undefined || img.complete)) {
-    if (styleId === 'pixel') ctx.drawImage(img, 0, 0, 224, 272);
+    if (styleId === 'classic') ctx.drawImage(img, 0, 0, 224, 272);
     else ctx.drawImage(img, 0, 24, 224, 224); // 腳底對齊底邊
   }
   ctx.restore();
@@ -117,7 +117,7 @@ function loop(ts) {
     for (let x = 0; x <= 224; x += 16) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 272); ctx.stroke(); }
     for (let y = 0; y <= 272; y += 16) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(224, y); ctx.stroke(); }
   }
-  const label = styleId === 'pixel' ? '東和像素 ' + CFG.characters[palIdx].name : CFG.styleOf(styleId).name;
+  const label = styleId === 'classic' ? '經典人物 ' + CFG.characters[palIdx].name : CFG.styleOf(styleId).name;
   $('info').textContent = label + '｜' + NAMES[action] + (mirror ? '（鏡像向左）' : '') + '｜第 ' + (frame + 1) + '/' + frameCount(action) + ' 格';
 }
 drawSheet();
