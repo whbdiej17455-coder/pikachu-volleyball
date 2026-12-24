@@ -130,7 +130,7 @@ window.addEventListener('keydown', e => {
   audio();
   if (e.code === settings.keys.p1Power) powerPulse[0] = 1;
   if (e.code === settings.keys.p2Power) powerPulse[1] = 1;
-  if (mode === 'menu') menuKey(e.code);
+  if (mode === 'menu' && !anyDialogOpen()) menuKey(e.code);
   if (mode === 'online' && (e.code === settings.keys.p1Power || e.code === settings.keys.p2Power)) sendOnlinePower();
 });
 window.addEventListener('keyup', e => held.delete(e.code));
@@ -139,7 +139,7 @@ window.addEventListener('blur', () => held.clear());
 /* touch */
 let touchOn = matchMedia('(pointer:coarse)').matches;
 function applyTouchStyle() {
-  $('touch').className = touchOn ? 'on' : '';
+  refreshTouchVisibility();
   const big = Math.max(84, settings.touchSize + 18); // right buttons big & easy
   document.querySelectorAll('.tbtn').forEach(b => {
     b.style.width = b.style.height = big + 'px';
@@ -238,6 +238,70 @@ const MENU_ITEMS = ['單人打電腦', '同機雙人', '好友連線', '快速�
 const MENU_MODES = ['ai', 'local', 'online-create', 'quick', 'pk4', 'practice', 'aivai', 'settings'];
 
 function setStatus(s) { $('status').textContent = s; }
+/* V4.1 single-dialog manager + anti-double-open locks.
+   Exactly one dialog/overlay open at a time; opening one closes the rest.
+   navStack remembers where "back" should return to. */
+const DIALOGS = ['modeDialog','onlineDrawer','settingsDrawer','noticeDrawer','joinDialog','pauseOverlay','endOverlay'];
+let navStack = [];
+let actionLockUntil = 0, pendingOnline = null;
+function anyDialogOpen() { return DIALOGS.some(id => $(id) && $(id).classList.contains('open')); }
+function closeAllDialogs(except) {
+  DIALOGS.forEach(id => { if (id !== except && $(id)) $(id).classList.remove('open'); });
+  if (!except) maybeResumeAfterDialog();
+}
+let dialogPausedGame = false;
+function openDialog(id, backTo) {
+  if (backTo !== undefined) navStack.push(backTo);
+  closeAllDialogs(id);
+  $(id).classList.add('open');
+  // V4.1 modal: background match pauses while any dialog is open
+  if (mode !== 'menu' && mode !== 'online' && game && !paused && id !== 'endOverlay') {
+    dialogPausedGame = true; paused = true;
+  } else if (mode === 'online' && online.roomState === 'playing' && !online.spectator && !paused && id !== 'endOverlay') {
+    dialogPausedGame = true; setPausedUI(true);
+  }
+  try { history.pushState({ pikaDialog: id }, ''); } catch (e) {}
+}
+function maybeResumeAfterDialog() {
+  if (!dialogPausedGame || anyDialogOpen()) return;
+  dialogPausedGame = false;
+  if (mode === 'online') setPausedUI(false); else paused = false;
+}
+function closeDialog(id) { if ($(id)) $(id).classList.remove('open'); maybeResumeAfterDialog(); }
+function goBack(fromId) {
+  closeDialog(fromId);
+  const back = navStack.pop();
+  if (back === 'mode') openDialog('modeDialog');
+  else if (back === 'online') openDialog('onlineDrawer');
+  else if (back === 'settings') openDialog('settingsDrawer');
+  else if (back === 'pause') openPauseMenu();
+  else if (back === 'join') openJoinDialog(false);
+  // null/undefined = home, nothing opens
+}
+function lockAction(ms) {
+  const now = Date.now();
+  if (now < actionLockUntil) return false;
+  actionLockUntil = now + (ms || 600);
+  return true;
+}
+function setBodyState() {
+  const inGame = mode !== 'menu';
+  document.body.classList.toggle('in-game', inGame);
+  document.body.classList.toggle('home', !inGame);
+  if (!inGame) document.body.classList.remove('lobby');
+  refreshTouchVisibility();
+}
+function refreshTouchVisibility() {
+  const show = touchOn && mode !== 'menu' && online.roomState !== 'lobby' && !online.spectator && mode !== 'aivai' && mode !== 'replay';
+  $('touch').className = show ? 'on' : '';
+}
+function showEnd(title, sub, rematchText) {
+  $('endTitle').textContent = title; $('endSub').textContent = sub || '';
+  $('btnEndRematch').textContent = rematchText || '🔄 再來一局';
+  $('btnEndRematch').disabled = false;
+  openDialog('endOverlay');
+}
+function hideEnd() { closeDialog('endOverlay'); }
 /* V3.9: 4P court is 576 wide (canvas + stage aspect follow), 2P 432 */
 function setCourtW(w) {
   w = w === 576 ? 576 : 432;
@@ -250,7 +314,9 @@ function setHud() {
   if (curSnap) $('hudScore').textContent = curSnap.scores[0] + ' - ' + curSnap.scores[1];
 }
 function startLocal(m) {
-  mode = m; lastLocalMode = m; paused = false; menuIdle = 0; closePauseMenu();
+  if (!lockAction(500)) return; // V4.1 double-click / double-open guard
+  closeAllDialogs(); navStack = []; hideReady(); hideEnd();
+  mode = m; setBodyState(); lastLocalMode = m; paused = false; menuIdle = 0; closePauseMenu();
   const is4 = m === 'pk4'; setCourtW(is4 ? 576 : 432);
   const ai = is4 ? [null, settings.ai, settings.ai, settings.ai] : [null, null];
   if (m === 'ai' || m === 'practice') ai[1 - settings.side] = settings.ai;
@@ -266,7 +332,8 @@ function startLocal(m) {
   setStatus(m === 'practice' ? '練習模式：觸地不計分，盡量把球打過網！' : m === 'pk4' ? '4人 PK：你＋隊友電腦 vs 兩名電腦，紅色箭頭是你' : '比賽開始！READY 後發球自動落下');
 }
 function stopToMenu() {
-  mode = 'menu'; game = null; curSnap = null; menuIdle = 0; setCourtW(432);
+  closeAllDialogs(); navStack = []; hideEnd();
+  mode = 'menu'; setBodyState(); game = null; curSnap = null; menuIdle = 0; setCourtW(432);
   stopMusic(); setHud(); setStatus('');
 }
 function menuKey(code) {
@@ -277,14 +344,14 @@ function menuKey(code) {
 }
 function activateMenu(i) {
   const m = MENU_MODES[i];
-  if (m === 'settings') { toggleDrawer('settingsDrawer', true); return; }
-  if (m === 'online-create') { toggleDrawer('onlineDrawer', true); return; }
+  if (m === 'settings') { openDialog('settingsDrawer', null); return; }
+  if (m === 'online-create') { openDialog('onlineDrawer', 'mode'); return; }
   if (m === 'quick') { startQuick(2); return; }
   startLocal(m);
 }
 canvas.addEventListener('pointerdown', e => {
   audio();
-  if (mode !== 'menu') return;
+  if (mode !== 'menu' || anyDialogOpen()) return;
   const r = canvas.getBoundingClientRect();
   const y = (e.clientY - r.top) / r.height * 304;
   const i = Math.round((y - 104) / 22);
@@ -300,7 +367,9 @@ function handleEvents(events) {
     else if (ev.type === 'hit') sfx.hit();
     else if (ev.type === 'ground') sfx.ground();
     else if (ev.type === 'score') { sfx.score(); setStatus((ev.scorer === 0 ? '1P' : '2P') + ' 得分！' + ev.scores[0] + ' - ' + ev.scores[1]); if (navigator.vibrate) navigator.vibrate(60); }
-    else if (ev.type === 'win') { sfx.win(); setStatus('🏆 ' + (ev.winner === 0 ? '1P' : '2P') + ' 獲勝 ' + ev.scores[0] + ' - ' + ev.scores[1]); }
+    else if (ev.type === 'win') { sfx.win(); setStatus('🏆 ' + (ev.winner === 0 ? '1P' : '2P') + ' 獲勝 ' + ev.scores[0] + ' - ' + ev.scores[1]);
+      if (mode !== 'online') setTimeout(() => { if (mode !== 'menu' && mode !== 'online')
+        showEnd('🏆 ' + (ev.winner === 0 ? '1P' : '2P') + ' 獲勝', ev.scores[0] + ' - ' + ev.scores[1]); }, 1200); }
     else if (ev.type === 'pipi') sfx.pipi();
     else if (ev.type === 'ended' && recording) {
       localStorage.setItem('pikaV3Replay', JSON.stringify(recording));
@@ -327,7 +396,7 @@ function frame(ts) {
   }
   if (mode === 'menu') {
     menuIdle++;
-    if (menuIdle > 225) { startLocal('aivai'); setStatus('示範模式（AI 對 AI）— 按「回選單」返回'); return; }
+    /* V4.1: no auto AI demo (looked like game already started) */
     drawMenu(ctx, bgOpts({ tick, clouds, selected: menuSel, items: MENU_ITEMS }));
     return;
   }
@@ -397,7 +466,7 @@ function nick() { return $('nick').value.trim(); }
 function requireNick() {
   const n = nick();
   if (!n) {
-    toggleDrawer('onlineDrawer', true);
+    openDialog('onlineDrawer', 'mode');
     setStatus('請先輸入暱稱（必填），朋友才看得到你是誰');
     $('nick').focus(); $('nick').style.borderColor = '#ff6b6b';
     return null;
@@ -413,18 +482,33 @@ function onlineSettings(playerCount) {
            playerCount: playerCount === 4 ? 4 : 2, aiDifficulty: settings.ai };
 }
 function sendWs(o) { if (online.ws && online.ws.readyState === 1) online.ws.send(JSON.stringify(o)); }
+let wsCallbacks = [];
 function connectOnline(after) {
   audio();
   if (online.ws && online.ws.readyState === 1) { if (after) after(); return; }
+  if (online.ws && online.ws.readyState === 0) { if (after) wsCallbacks.push(after); return; } // V4.1: never open a 2nd socket
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  online.ws = new WebSocket(proto + '//' + location.host);
-  online.ws.onopen = () => { setStatus('已連上伺服器'); if (after) after(); startPing(); };
-  online.ws.onmessage = e => onWs(JSON.parse(e.data));
-  online.ws.onclose = () => {
-    setStatus('連線中斷，嘗試自動重連…');
-    if (online.code && online.token) setTimeout(tryReconnect, 1200);
+  const ws = new WebSocket(proto + '//' + location.host);
+  online.ws = ws;
+  if (after) wsCallbacks.push(after);
+  ws.onopen = () => { setStatus('已連上伺服器'); const cbs = wsCallbacks; wsCallbacks = [];
+    cbs.forEach(cb => cb()); startPing(); };
+  ws.onmessage = e => onWs(JSON.parse(e.data));
+  ws.onclose = () => {
+    if (online.ws === ws) online.ws = null;
+    wsCallbacks = []; clearPendingOnline();
+    if (online.code && online.token) { setStatus('連線中斷，嘗試自動重連…'); setTimeout(tryReconnect, 1200); }
+    else if (online.queueing) { online.queueing = false; hideReady(); setStatus('連線中斷，請重新配對'); }
   };
 }
+function beginPendingOnline(label) {
+  if (pendingOnline) { setStatus('⏳ ' + pendingOnline + '處理中，請勿重複按'); return false; }
+  if (online.code || online.queueing) { setStatus('你已在房間/配對中，先離開再重新加入'); return false; }
+  pendingOnline = label;
+  setTimeout(() => clearPendingOnline(), 8000);
+  return true;
+}
+function clearPendingOnline() { pendingOnline = null; }
 function tryReconnect() {
   connectOnline(() => sendWs({ t: 'reconnect', code: online.code, token: online.token }));
 }
@@ -511,7 +595,9 @@ function renderSlotCtl(room) {
   });
 }
 function startQuick(playerCount) {
-  const n = requireNick(); if (!n) return;
+  if (!beginPendingOnline('快速配對')) return;
+  const n = requireNick(); if (!n) { clearPendingOnline(); return; }
+  closeAllDialogs(); navStack = [];
   audio();
   online.queueing = true; online.quickCount = playerCount === 4 ? 4 : 2;
   showReady('⚡ 快速配對中…', '正在尋找' + (online.quickCount === 4 ? '隊友與對手（4人 PK，不足補電腦）' : '對手') +
@@ -529,8 +615,10 @@ function onWs(m) {
     $('hudPing').textContent = dot + ' Ping ' + online.ping + ' ms';
   } else if (m.t === 'joined' || m.t === 'rejoined') {
     online.code = m.code; online.side = m.side; online.spectator = !!m.spectator;
+    document.body.classList.toggle('spectator', online.spectator); refreshTouchVisibility();
     if (m.token) { online.token = m.token; sessionStorage.setItem('pikaV3Room', JSON.stringify({ code: m.code, token: m.token })); }
-    mode = 'online';
+    clearPendingOnline(); closeAllDialogs(); navStack = []; hideEnd();
+    mode = 'online'; setBodyState();
     $('hudRoom').textContent = '房碼 ' + m.code + (m.spectator ? '（觀戰）' : '（你是 ' + slotLabel(m.side, m.room ? m.room.players.length : 2) + '）');
     if (m.room) setCourtW(m.room.courtW);
     $('btnReady').disabled = !!m.spectator; $('btnCopy').disabled = false; $('btnLeave').disabled = false;
@@ -553,20 +641,20 @@ function onWs(m) {
   } else if (m.t === 'room') {
     updateRoomInfo(m.room);
   } else if (m.t === 'matched') {
-    online.queueing = false;
+    clearPendingOnline(); online.queueing = false;
     setStatus('快速配對成功！對手已加入，請按「準備好了」');
     if (m.room) updateRoomInfo(m.room);
     showReady('🎉 配對成功！', '對手已加入\n雙方都按「準備好了」就開局', {});
     if (m.room) renderReadyPlayers(m.room);
   } else if (m.t === 'queued') {
-    online.queueing = true;
+    clearPendingOnline(); online.queueing = true;
     setStatus('快速配對排隊中，等待對手…');
     showReady('⚡ 快速配對中…', '正在尋找對手，請稍候\n配到對手後會在這裡顯示「準備好了」',
       { readyDisabled: true, readyText: '⏳ 等待對手…', cancelText: '取消配對' });
   } else if (m.t === 'queueCancelled') {
-    online.queueing = false; hideReady(); setStatus('已取消快速配對');
+    clearPendingOnline(); online.queueing = false; hideReady(); setStatus('已取消快速配對');
   } else if (m.t === 'queueTimeout') {
-    online.queueing = false;
+    clearPendingOnline(); online.queueing = false;
     setStatus('⏰ 快速配對逾時，還沒找到對手');
     showReady('⏰ 配對逾時', '等了一陣子還沒找到對手\n可以重新配對，或改開好友房間',
       { readyDisabled: true, readyText: '尚未配到對手', requeue: true, cancelText: '回首頁' });
@@ -581,7 +669,8 @@ function onWs(m) {
       { readyDisabled: true, readyText: '等待新對手…', requeue: true, cancelText: '離開房間' });
     if (online.lastRoom) renderReadyPlayers(online.lastRoom);
   } else if (m.t === 'start') {
-    online.queueing = false; hideReady();
+    clearPendingOnline(); online.queueing = false; hideReady(); hideEnd(); closeAllDialogs();
+    document.body.classList.remove('lobby'); online.roomState = 'playing'; refreshTouchVisibility();
     online.fps = m.settings.fps;
     applyAuthState(Net.decodeState(m.d), true);
     $('btnRematch').disabled = true;
@@ -590,7 +679,9 @@ function onWs(m) {
     const state = Net.decodeState(m.d);
     applyAuthState(state, false);
     handleEvents(m.ev);
-    if (state.phase === 'ended') $('btnRematch').disabled = online.spectator;
+    if (state.phase === 'ended') { $('btnRematch').disabled = online.spectator;
+      if (!online.spectator && !$('endOverlay').classList.contains('open'))
+        showEnd('🏆 比賽結束', state.scores[0] + ' - ' + state.scores[1], '🔄 再來一局（需全員同意）'); }
     setHud();
   } else if (m.t === 'opponentLeft') {
     setStatus('⚠️ 對手離線，保留局勢 ' + Math.round(m.graceMs / 1000) + ' 秒等待重連…');
@@ -601,19 +692,22 @@ function onWs(m) {
   } else if (m.t === 'opponentBack') {
     setStatus('對手已重連，繼續比賽！');
   } else if (m.t === 'paused') {
+    paused = !!m.paused;
     setStatus(m.paused ? '對方暫停了比賽' : '比賽繼續');
   } else if (m.t === 'roomClosed') {
     setStatus('房間已過期關閉');
     showReady('房間已關閉', '房間已過期\n可以重新快速配對',
       { readyDisabled: true, readyText: '房間已關閉', requeue: true, cancelText: '回首頁' });
-    online.code = null; online.token = null; online.side = -1;
+    online.code = null; online.token = null; online.side = -1; clearPendingOnline();
   } else if (m.t === 'error') {
+    clearPendingOnline();
     setStatus('❌ ' + m.message);
   }
 }
 function updateRoomInfo(room) {
   if (!room) return;
   online.lastRoom = room; online.roomState = room.state;
+  document.body.classList.toggle('lobby', room.state === 'lobby'); refreshTouchVisibility();
   online.names = room.players.map(p => p ? p.name : null);
   const fillBtn = $('btnFillAI');
   const meHost = online.side >= 0 && room.players[online.side] && room.players[online.side].host;
@@ -727,9 +821,11 @@ function drawOnline(ts) {
   drawScene(ctx, snap, bgOpts({ tick, clouds, markerSide: online.side, names: online.names }));
 }
 function leaveOnline(notify = true) {
+  clearPendingOnline(); closeAllDialogs(); navStack = [];
   if (notify) sendWs({ t: 'leave' });
   online.code = null; online.token = null; online.side = -1; online.snaps = [];
   online.queueing = false; online.roomState = null; online.lastRoom = null; hideReady();
+  online.spectator = false; document.body.classList.remove('spectator','lobby');
   online.predictor = null; online.interp.clear(); online.corrX = online.corrY = 0;
   sessionStorage.removeItem('pikaV3Room');
   $('hudRoom').textContent = '未連線'; $('roomInfo').textContent = '';
@@ -738,14 +834,14 @@ function leaveOnline(notify = true) {
 }
 
 /* ---------- UI wiring ---------- */
-function openModeDialog() { audio(); $('modeDialog').classList.add('open'); }
+function openModeDialog() { audio(); if ($('modeDialog').classList.contains('open')) return; openDialog('modeDialog'); }
 function closeModeDialog() { const d = $('modeDialog'); if (d) d.classList.remove('open'); }
-$('btnStartGame').onclick = openModeDialog;
-$('btnModeCancel').onclick = closeModeDialog;
+$('btnStartGame').onclick = () => { if (mode !== 'menu' || !lockAction(700)) return; openModeDialog(); };
+$('btnModeCancel').onclick = () => goBack('modeDialog');
 $('modeDialog').addEventListener('click', e => { if (e.target.id === 'modeDialog') closeModeDialog(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModeDialog(); });
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
-  audio(); closeModeDialog();
+  if (b.disabled) return; b.disabled = true; setTimeout(() => b.disabled = false, 800);
+  audio(); closeAllDialogs(); navStack = [];
   if (b.dataset.mode === 'replay') {
     const raw = localStorage.getItem('pikaV3Replay');
     if (!raw) { setStatus('尚無回放紀錄，先打完一場單人/同機比賽'); return; }
@@ -824,30 +920,32 @@ if (window.navigator.standalone || (window.matchMedia &&
   const h = $('a2hsHint'); if (h) h.textContent = '📱 已從主畫面全螢幕開啟，按「手機全螢幕」填滿畫面並轉橫向遊玩。';
 }
 function createRoom(playerCount) {
-  const n = requireNick(); if (!n) return;
+  if (!beginPendingOnline('開房')) return;
+  const n = requireNick(); if (!n) { clearPendingOnline(); return; }
   const code = roomCodeInput();
-  if (!validCodeOrBlank(code)) { setStatus('房碼只能用數字 3–8 位，例如 123（留空自動產生）'); $('roomCode').focus(); return; }
+  if (!validCodeOrBlank(code)) { clearPendingOnline(); setStatus('房碼只能用數字 3–8 位，例如 123（留空自動產生）'); $('roomCode').focus(); return; }
   connectOnline(() => sendWs({ t: 'create', name: n, code, settings: onlineSettings(playerCount) }));
 }
 $('btnCreate').onclick = () => createRoom(2);
 $('btnCreate4').onclick = () => createRoom(4);
-$('btnFillAI').onclick = () => sendWs({ t: 'fillAI' });
+$('btnFillAI').onclick = () => { if (!lockAction(700)) return; sendWs({ t: 'fillAI' }); };
 $('btnQuick4').onclick = () => startQuick(4);
-$('btnSwitchTeam').onclick = () => sendWs({ t: 'switchTeam' });
+$('btnSwitchTeam').onclick = e => { if (!lockAction(700)) return; sendWs({ t: 'switchTeam' }); };
 /* V3.9 join dialog: nickname + numeric code, confirm to join */
 function openJoinDialog(spectate) {
+  openDialog('joinDialog', $('onlineDrawer').classList.contains('open') ? 'online' : null);
   $('joinNick').value = nick() || settings.nick || '';
   $('joinCode').value = roomCodeInput();
   $('joinTitle').textContent = spectate ? '👀 觀戰加入' : '➕ 加入房間';
-  $('joinDialog').classList.add('open');
   setTimeout(() => ($('joinNick').value ? $('joinCode') : $('joinNick')).focus(), 30);
 }
 function closeJoinDialog() { const d = $('joinDialog'); if (d) d.classList.remove('open'); }
 function confirmJoin(spectate) {
+  if (!beginPendingOnline('加入房間')) return;
   const n = $('joinNick').value.trim();
   const code = $('joinCode').value.replace(/\D/g, '');
-  if (!n) { setStatus('請先輸入暱稱（必填）'); $('joinNick').focus(); return; }
-  if (!/^\d{3,8}$/.test(code)) { setStatus('房碼只能用數字 3–8 位，例如 123'); $('joinCode').focus(); return; }
+  if (!n) { clearPendingOnline(); setStatus('請先輸入暱稱（必填）'); $('joinNick').focus(); return; }
+  if (!/^\d{3,8}$/.test(code)) { clearPendingOnline(); setStatus('房碼只能用數字 3–8 位，例如 123'); $('joinCode').focus(); return; }
   $('nick').value = n; settings.nick = n; saveSettings(); $('roomCode').value = code;
   connectOnline(() => sendWs({ t: 'join', code, name: n, spectate: !!spectate }));
 }
@@ -855,11 +953,10 @@ $('btnJoin').onclick = () => openJoinDialog(false);
 $('btnSpectate').onclick = () => openJoinDialog(true);
 $('btnJoinConfirm').onclick = () => confirmJoin(false);
 $('btnJoinSpectate').onclick = () => confirmJoin(true);
-$('btnJoinCancel').onclick = closeJoinDialog;
+$('btnJoinCancel').onclick = () => goBack('joinDialog');
 $('joinDialog').addEventListener('click', e => { if (e.target.id === 'joinDialog') closeJoinDialog(); });
 ['joinNick', 'joinCode'].forEach(id => $(id).addEventListener('keydown', e => {
   if (e.key === 'Enter') confirmJoin(false);
-  if (e.key === 'Escape') closeJoinDialog();
 }));
 ['roomCode', 'joinCode'].forEach(id => $(id).addEventListener('input', e => {
   e.target.value = e.target.value.replace(/\D/g, '').slice(0, 8);
@@ -877,15 +974,17 @@ function pressReady() {
 $('btnReady').onclick = pressReady;
 $('btnReadyBig').onclick = pressReady;
 $('btnReadyCancel').onclick = () => {
-  if (online.queueing) { sendWs({ t: 'cancelQuick' }); online.queueing = false; hideReady(); setStatus('已取消快速配對'); }
-  else leaveOnline();
+  if (!lockAction(600)) return;
+  if (online.queueing) { sendWs({ t: 'cancelQuick' }); online.queueing = false; clearPendingOnline(); hideReady(); setStatus('已取消快速配對'); openModeDialog(); }
+  else { leaveOnline(); openModeDialog(); }
 };
 $('btnReadyRequeue').onclick = () => {
+  if (!lockAction(800)) return; hideReady();
   if (online.code) { sendWs({ t: 'leave' }); online.code = null; online.token = null; online.side = -1;
     sessionStorage.removeItem('pikaV3Room'); }
   startQuick(online.quickCount || 2);
 };
-$('btnRematch').onclick = () => { sendWs({ t: 'rematch', agree: true }); setStatus('已同意再來一局，等待對手同意…'); };
+$('btnRematch').onclick = () => { if (!lockAction(1000)) return; sendWs({ t: 'rematch', agree: true }); setStatus('已同意再來一局，等待對手同意…'); };
 $('btnLeave').onclick = () => leaveOnline();
 $('btnCopy').onclick = async () => {
   const link = location.origin + location.pathname + '?room=' + online.code;
@@ -922,11 +1021,11 @@ $('nick').addEventListener('input', e => { settings.nick = e.target.value.trim()
 
 
 /* ---------- V3.4 simplified home + in-game pause menu ---------- */
-function toggleDrawer(id, force) {
+function toggleDrawer(id, force, backTo) {
   const el = $(id); if (!el) return;
   const open = force !== undefined ? force : !el.classList.contains('open');
-  document.querySelectorAll('.drawer').forEach(d => d.classList.remove('open'));
-  if (open) el.classList.add('open'); // V4.0 dialog overlay, no page-below fields
+  if (open) openDialog(id, backTo !== undefined ? backTo : null);
+  else closeDialog(id);
 }
 function setPausedUI(v) {
   if (mode === 'online') { paused = v; sendWs({ t: 'pause', paused }); }
@@ -937,10 +1036,12 @@ function syncSoundBtn() {
   $('pmSound').textContent = (settings.sfx || settings.music) ? '🔊 音效：開' : '🔇 音效：關';
 }
 function openPauseMenu() {
-  if (mode === 'menu') { toggleDrawer('settingsDrawer'); return; }
-  if (!paused) setPausedUI(true);
+  if (mode === 'menu') { openDialog('settingsDrawer', null); return; }
+  if (online.roomState === 'lobby') return; // ready panel already has back/cancel
+  if (!paused && mode !== 'online') setPausedUI(true);
+  else if (mode === 'online' && !online.spectator) setPausedUI(true);
   syncSoundBtn();
-  $('pauseOverlay').classList.add('open');
+  openDialog('pauseOverlay');
 }
 function closePauseMenu() { const o = $('pauseOverlay'); if (o) o.classList.remove('open'); }
 $('pauseBtn').onclick = () => { audio(); openPauseMenu(); };
@@ -962,22 +1063,35 @@ $('pmSound').onclick = () => {
   if (!on) stopMusic(); else if (mode !== 'menu') startMusic();
   syncSoundBtn();
 };
-$('pmSettings').onclick = () => { closePauseMenu(); toggleDrawer('settingsDrawer', true); };
+$('pmSettings').onclick = () => { openDialog('settingsDrawer', 'pause'); };
 $('pmLeave').onclick = () => {
   closePauseMenu();
   if (mode === 'online') leaveOnline(); else stopToMenu();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
-$('btnFriend').onclick = () => { audio(); closeModeDialog(); toggleDrawer('onlineDrawer', true); };
-$('btnQuick2').onclick = () => { closeModeDialog(); startQuick(2); };
-$('btnSettingsTop').onclick = () => { audio(); toggleDrawer('settingsDrawer'); };
-$('noticeLink').onclick = () => toggleDrawer('noticeDrawer');
+$('btnFriend').onclick = () => { audio(); openDialog('onlineDrawer', 'mode'); };
+$('btnQuick2').onclick = () => { closeAllDialogs(); startQuick(2); };
+$('btnSettingsTop').onclick = () => { audio(); if ($('settingsDrawer').classList.contains('open')) goBack('settingsDrawer'); else openDialog('settingsDrawer', mode === 'menu' ? null : 'pause'); };
+document.querySelectorAll('.noticeLink').forEach(a => a.onclick = () => openDialog('noticeDrawer', 'settings'));
 document.addEventListener('keydown', e => {
-  if (e.code === 'Escape' && mode !== 'menu') {
-    if ($('pauseOverlay').classList.contains('open')) { closePauseMenu(); setPausedUI(false); }
-    else openPauseMenu();
-  }
+  if (e.code !== 'Escape') return;
+  const openId = DIALOGS.find(id => $(id) && $(id).classList.contains('open'));
+  if (openId === 'pauseOverlay') { closePauseMenu(); setPausedUI(false); }
+  else if (openId) goBack(openId);
+  else if (mode !== 'menu' && online.roomState !== 'lobby') openPauseMenu();
 });
+/* V4.1 back buttons + end overlay */
+$('btnOnlineBack').onclick = () => goBack('onlineDrawer');
+$('btnSettingsBack').onclick = () => goBack('settingsDrawer');
+$('btnNoticeBack').onclick = () => goBack('noticeDrawer');
+$('btnEndHome').onclick = () => { hideEnd(); if (mode === 'online') leaveOnline(); else stopToMenu(); };
+$('btnEndModes').onclick = () => { hideEnd(); if (mode === 'online') leaveOnline(); else stopToMenu(); openModeDialog(); };
+$('btnEndRematch').onclick = e => {
+  if (!lockAction(1000)) return;
+  if (mode === 'online') { e.target.disabled = true; e.target.textContent = '⏳ 已同意，等待其他人…';
+    sendWs({ t: 'rematch', agree: true }); }
+  else { hideEnd(); actionLockUntil = 0; startLocal(lastLocalMode); }
+};
 
 
 
@@ -1228,8 +1342,19 @@ $('ytShuffle').onchange = e => {
 
 // V4.0: dialogs close on backdrop click / close buttons / Esc
 document.querySelectorAll('.drawer').forEach(d => {
-  d.addEventListener('pointerdown', e => { if (e.target === d) d.classList.remove('open'); });
+  d.addEventListener('pointerdown', e => { if (e.target === d) goBack(d.id); });
 });
 document.querySelectorAll('[data-close-dialog]').forEach(b => {
-  b.onclick = () => document.querySelectorAll('.drawer').forEach(d => d.classList.remove('open'));
+  b.onclick = () => { const d = b.closest('.drawer'); if (d) goBack(d.id); };
 });
+/* V4.1 browser-back: close dialog / pause instead of leaving to login */
+try { history.replaceState({ pika: 1 }, ''); history.pushState({ pika: 1 }, ''); } catch (e) {}
+window.addEventListener('popstate', () => {
+  const openId = DIALOGS.find(id => $(id) && $(id).classList.contains('open'));
+  if (openId === 'pauseOverlay') { closePauseMenu(); setPausedUI(false); }
+  else if (openId) goBack(openId);
+  else if (mode !== 'menu' && online.roomState !== 'lobby') openPauseMenu();
+  else if (online.roomState === 'lobby') { leaveOnline(); openModeDialog(); }
+  try { history.pushState({ pika: 1 }, ''); } catch (e) {}
+});
+setBodyState();
