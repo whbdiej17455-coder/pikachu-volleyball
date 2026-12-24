@@ -28,6 +28,10 @@
       hard:   { id:'hard',   name:'困難', baseRise:2.35, risePerFloor:0.006, maxRise:3.50, wMin:50, wMax:68, gap:[48,64], weights:{normal:54,spike:9,spring:8,convL:10,convR:10,flip:7} },
     },
     defaultDifficulty: 'normal',
+    // 開局捲速漸進（2026-12-25 使用者回報：一開始下降太快、起始平台來不及逃走）。
+    // 開局以 startFactor 倍捲速起步，ticks 內 smoothstep 平順加速到該難度正常捲速；
+    // 之後樓層漸增不變。重賽新建 game 自動重新 ramp。可微調：ticks 240~480、startFactor 0.2~0.45。
+    startRamp: { ticks: 360, startFactor: 0.30 },
     floorPx: 96, // 每捲動 96px = 1 層：普通 111px/s 約 1.16 層/秒（參考站節奏校準 2026-12-25）
     // 可選人物：經典原版人物（10 配色依席位）+ 19 款自訂並存（師哥/東和像素已移除）。
     // 只有外觀不同，碰撞/物理/能力完全相同；像素款配色依席位（characters）區分。

@@ -248,5 +248,40 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
   ok(spawnOk, '1~10人x20場全員出生站在起始安全平台上、不重疊');
   ok(idleDeaths === 0, '1~10人x20場開局1秒無操作死亡0（舊版10人3秒56/200死亡）deaths=' + idleDeaths);
 }
+// 17. 開局捲速漸進（2026-12-25 使用者回報：一開始下降太快、起始平台來不及逃走）
+{
+  const R = CFG.startRamp;
+  ok(Math.abs(Engine.rampFactor(0) - R.startFactor) < 1e-9 && Engine.rampFactor(R.ticks) === 1 && Engine.rampFactor(R.ticks + 600) === 1,
+    'ramp 起步 ' + R.startFactor + ' 倍、' + (R.ticks / 60) + '秒到正常捲速、之後維持1倍');
+  let mono = true, prev = 0;
+  for (let t = 0; t <= R.ticks; t += 10) { const f = Engine.rampFactor(t); if (f < prev) mono = false; prev = f; }
+  ok(mono, 'ramp 單調平順加速（smoothstep 無頓挫）');
+  // 起始平台被推到頂刺時間：普通難度舊版1.77秒 -> ramp後>3.5秒；逃離起始平台約0.87秒
+  const g = Engine.createGame({ seed: 42, players: Array.from({ length: 10 }, (_, i) => ({ name: 'P' + i })) });
+  let ceilTick = null; const marks = {};
+  for (let t = 1; t <= 600; t++) {
+    g.players.forEach(p => { p.hp = 12; p.invincible = 5; if (!p.alive) { p.alive = true; p.y = 200; } });
+    Engine.step(g, Array(10).fill({}));
+    if ([180, 300, 600].includes(t)) marks[t] = g.scroll;
+    const sp = g.platforms.find(p => p.start);
+    if (ceilTick === null && sp && sp.y - CFG.player.h <= CFG.world.ceilingH) ceilTick = t;
+  }
+  ok(ceilTick / 60 > 3.5, '普通10人起始平台推到頂刺 ' + (ceilTick / 60).toFixed(2) + '秒（舊版1.77秒，逃離約0.87秒）');
+  const lateRate = (marks[600] - marks[300]) / CFG.floorPx / 5;
+  ok(lateRate > 1.05 && lateRate < 1.30, '5-10秒捲速回到普通約1.16層/秒 實測' + lateRate.toFixed(2));
+  ok(marks[180] / CFG.floorPx / 3 < 0.6, '開局0-3秒僅約0.50層/秒（舊版1.16）實測' + (marks[180] / CFG.floorPx / 3).toFixed(2));
+  // 重賽重新 ramp：新建 game tick=0 速度曲線重來；snapshot rise 與 step 同源（客戶端預測一致）
+  const g2 = Engine.createGame({ seed: 42, players: [{ name: 'A' }] });
+  ok(Math.abs(Engine.snapshot(g2).rise - Engine.difficultyAt(1, 'normal').rise * R.startFactor) < 1e-9,
+    '重賽/新局重新 ramp，snapshot rise=正常捲速x' + R.startFactor);
+  // ramp 速度下地圖過渡仍可達（慢速驗證抽驗：以 ramp 中段速度模擬安全路線過渡）
+  const m = Engine.generateMap(123, 60, { difficulty: 'normal' });
+  let transOk = 0, transN = 0;
+  for (let i = 1; i < Math.min(12, m.rows.length); i++) {
+    const sim = Engine.simulateTransition(m.rows[i - 1].safe, m.rows[i].platforms, m.rows[i].rise * Engine.rampFactor(120), null);
+    transN++; if (sim.ok) transOk++;
+  }
+  ok(transOk === transN, 'ramp中段速度(2秒時' + Engine.rampFactor(120).toFixed(2) + '倍)安全路線過渡抽驗 ' + transOk + '/' + transN);
+}
 console.log(`\nengine.test: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

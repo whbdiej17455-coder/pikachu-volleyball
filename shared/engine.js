@@ -22,6 +22,18 @@
     const rise = Math.min(base.maxRise, base.baseRise + Math.max(0, floor - 1) * base.risePerFloor);
     return Object.assign({}, base, { rise });
   }
+  // 開局捲速漸進：tick 0 以 startFactor 倍起步，smoothstep 平順加速到 1 倍（正常捲速）。
+  // 伺服器權威與單機共用同一曲線（step/snapshot 同源），10 人同步一致；重賽新建 game 重新 ramp。
+  function rampFactor(tick) {
+    const r = CFG.startRamp;
+    if (!r || tick >= r.ticks) return 1;
+    const t = Math.max(0, tick) / r.ticks;
+    const s = t * t * (3 - 2 * t); // smoothstep：起步與到達正常速度皆無頓挫
+    return r.startFactor + (1 - r.startFactor) * s;
+  }
+  function currentRise(game) {
+    return difficultyAt(game.floor, game.difficulty).rise * game.riseScale * rampFactor(game.tick);
+  }
   // ===== 地圖生成：每層一個階梯（2026-12-25 比照參考站/原版單平台鏈）=====
   // 使用者指出參考站每層只有一個階梯、我們同列多塊。改為每列恰好一塊平台，
   // 特殊平台（尖刺/輸送帶/彈簧/旋轉）直接在唯一主路線上，以序列約束保證可通行：
@@ -340,7 +352,7 @@
       seed, tick: 0, scroll: 0, floor: 1, over: false,
       players: [], platforms: [], events: [],
       maxFloor: opts.maxFloor || 0, // 0=無限；100=百層挑戰
-      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'springflip-20261225',
+      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'startramp-20261225',
       startedAtTick: 0,
     };
     const names = (opts.players && opts.players.length ? opts.players : [{ name: '玩家1', char: 0 }]).slice(0, 10);
@@ -396,8 +408,7 @@
   function step(game, inputs) {
     if (game.over) return game;
     game.tick++;
-    const d = difficultyAt(game.floor, game.difficulty);
-    const rise = d.rise * game.riseScale;
+    const rise = currentRise(game); // 含開局 ramp；地圖生成驗證用全速（較嚴格，慢速只更易通行）
     game.scroll += rise;
     const newFloor = 1 + Math.floor(game.scroll / CFG.floorPx);
     if (newFloor !== game.floor) {
@@ -526,7 +537,7 @@
 
   function snapshot(game) {
     return {
-      tick: game.tick, scroll: Math.round(game.scroll*10)/10, floor: game.floor, over: game.over, seed: game.seed, difficulty: game.difficulty, rise: difficultyAt(game.floor, game.difficulty).rise * game.riseScale, genStats: game._gen ? game._gen.stats : null,
+      tick: game.tick, scroll: Math.round(game.scroll*10)/10, floor: game.floor, over: game.over, seed: game.seed, difficulty: game.difficulty, rise: currentRise(game), ramp: Math.round(rampFactor(game.tick) * 1000) / 1000, genStats: game._gen ? game._gen.stats : null,
       platforms: game.platforms.map(p => ({ id: p.id, type: p.type, x: Math.round(p.x), y: Math.round(p.y * 10) / 10, w: p.w, state: p.state, timer: p.timer, safe: !!p.safe })),
       players: game.players.map(p => ({
         idx: p.idx, name: p.name, char: p.char, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
@@ -543,5 +554,5 @@
     ).map((p, i) => ({ rank: i + 1, idx: p.idx, name: p.name, char: p.char, floor: p.bestFloor, hp: p.hp, alive: p.alive, deathCause: p.deathCause, survivalTicks: p.alive ? game.tick : p.deathTick }));
   }
 
-  return { createGame, step, snapshot, ranking, reachable, difficultyAt, mulberry32, generateMap, validateMap, simulateTransition, MAPGEN, CFG };
+  return { createGame, step, snapshot, ranking, reachable, difficultyAt, rampFactor, currentRise, mulberry32, generateMap, validateMap, simulateTransition, MAPGEN, CFG };
 });
