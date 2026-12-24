@@ -1,18 +1,27 @@
 {
- "dependencies": {
-  "ws": "^8.18.0"
- },
- "description": "師哥沙灘排球 V4.1 私人遊玩版（clean-room，私人娛樂）",
- "engines": {
-  "node": ">=18"
- },
- "license": "UNLICENSED",
+ "name": "donghe-stairs",
+ "version": "0.1.0",
+ "description": "東和下樓梯 1~6人即時連線（clean-room，私人非商業）",
  "main": "server.js",
- "name": "pikachu-volleyball-online",
- "private": true,
+ "directories": {
+  "test": "test"
+ },
  "scripts": {
   "start": "node server.js",
-  "test": "node test/engine.test.js && node test/touch.test.js && node test/latency.test.js && node test/ai-matches.js && node test/online.test.js && node test/four-player.test.js && node test/v40.test.js && node test/v41.test.js"
+  "test": "node test/engine.test.js && node test/online.test.js && node test/browser.test.js"
  },
- "version": "4.1.0"
+ "keywords": [],
+ "author": "",
+ "license": "UNLICENSED",
+ "dependencies": {
+  "ws": "^8.23.4"
+ },
+ "devDependencies": {
+  "playwright-core": "^1.66.1",
+  "puppeteer-core": "^26.3.0"
+ },
+ "private": true,
+ "engines": {
+  "node": ">=18"
+ }
 }

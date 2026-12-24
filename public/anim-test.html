@@ -1,100 +1,128 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>角色動畫測試頁（V3.1）</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>東和下樓梯｜角色動畫測試頁</title>
 <style>
-  body{margin:0;background:#123a5e;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:14px}
-  canvas{image-rendering:pixelated;image-rendering:crisp-edges;background:#8ad2f6;border-radius:8px;max-width:96vw}
-  button{background:#ffd83d;color:#333;border:0;border-radius:8px;padding:9px 13px;margin:4px;font-weight:700;cursor:pointer}
-  button.alt{background:#2e7fc4;color:#fff}
-  .row{margin:8px 0}
-  #info{font-size:15px;color:#ffe45e;min-height:24px}
-  .small{font-size:13px;opacity:.85;line-height:1.7;max-width:760px;margin:10px auto;text-align:left}
+body{font-family:system-ui;background:#0b1120;color:#e2e8f0;margin:0;padding:16px}
+button{background:#26365e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:8px 12px;margin:3px;cursor:pointer;font-size:14px}
+button.sel{background:#f59e0b;color:#111;font-weight:700}
+canvas{image-rendering:pixelated;background:#16213a;border-radius:10px}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+label{font-size:13px;color:#94a3b8}
 </style>
 </head>
 <body>
-<h1 style="font-size:20px">角色動畫測試頁（逐影格 Sprite）</h1><div class="row"><a href="/"><button type="button">⬅ 返回遊戲</button></a></div>
-<canvas id="cv" width="432" height="304" style="width:864px"></canvas>
-<div id="info"></div>
-<div class="row" id="actions"></div>
+<h1>角色動畫測試頁</h1>
+<p><a href="/" style="color:#fbbf24">← 回遊戲大廳</a>　逐影格檢查：選人物（6 款大頭＋東和像素 6 配色）、選動作，可播放/暫停/逐格/鏡像/格線。</p>
+<div id="chars"></div>
+<div id="palettes"></div>
+<div id="actions"></div>
 <div class="row">
-  <button id="btnPlay" class="alt">⏸ 暫停</button>
-  <button id="btnPrev">◀ 上一影格</button>
-  <button id="btnNext">下一影格 ▶</button>
-  <label>速度
-    <select id="speed">
-      <option value="25">正常 25 FPS（原版邏輯幀）</option>
-      <option value="8">慢速 8 FPS</option>
-      <option value="3">超慢 3 FPS</option>
-    </select>
-  </label>
-  <label><input type="checkbox" id="flip"> 朝左（鏡像）</label>
-  <label><input type="checkbox" id="p2"> 2P 配色（紅頭帶）</label>
+  <div>
+    <canvas id="big" width="224" height="272"></canvas>
+    <div>
+      <button id="playBtn">⏸ 暫停</button>
+      <button id="prevBtn">◀ 上一格</button>
+      <button id="nextBtn">下一格 ▶</button>
+      <button id="mirrorBtn">鏡像（向左）</button>
+      <label><input type="checkbox" id="gridChk" checked> 格線</label>
+      <label>速度 <select id="fpsSel"><option>2</option><option>4</option><option selected>8</option><option>12</option></select> fps</label>
+    </div>
+    <div id="info"></div>
+  </div>
+  <div>
+    <h3>全部動作總覽（目前角色）</h3>
+    <canvas id="sheet" width="560" height="640"></canvas>
+  </div>
 </div>
-<div class="small">
-  影格數：Idle 待機 2、Walking 走路 4、Jump 跳躍 3、Power Hit 殺球 5、Diving 飛撲 2、
-  倒地 1、勝利 5、失敗 2。播放速度：遊戲邏輯幀 25 FPS（高速模式 30 FPS）；
-  地面動畫每 4 邏輯幀換一影格、跳躍每幀、殺球姿勢先停 5 幀再逐幀、勝負每 5 幀。
-  錨點：64×64 影格中心＝角色碰撞中心，腳底基準列 63，碰撞盒 ±32 與影格同寬。<br>
-  素材來源說明：角色依本人照片繪製（黑頭帶、圓框眼鏡、淺藍 Polo），全部影格為本專案自行繪製的像素圖（shared/sprite.js），未複製原作或第三方 repo 的素材檔。
-  個人非商業聲明見首頁；原作 © SACHI SOFT / SAWAYAKAN Programmers、© Satoshi Takenouchi (1997)。
-</div>
-<script src="/shared/sprite.js"></script>
+<script src="/shared/config.js"></script>
+<script src="/shared/sprites.js"></script>
 <script>
-const ACTIONS = [
-  ['idle','Idle 待機',0,0],['walk','Walking 走路',0,1],['jump','Jump 跳躍',1,0],
-  ['power','Power Hit 殺球',2,0],['dive','Diving 飛撲',3,0],['down','倒地硬直',4,0],
-  ['win','勝利',5,0],['lose','失敗',6,0],
-];
-let action = ACTIONS[0], frame = 0, playing = true, last = 0;
-const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
-ctx.imageSmoothingEnabled = false;
-const box = document.getElementById('actions');
-ACTIONS.forEach(a => {
-  const b = document.createElement('button');
-  b.textContent = a[1] + '（' + PikaSprite.counts[a[0]] + ' 影格）';
-  b.onclick = () => { action = a; frame = 0; draw(); };
-  box.appendChild(b);
+const CFG = window.DHConfig, Sprites = window.DHSprites;
+const NAMES = { idle:'待機', walk:'向右走路', run:'向右奔跑', fall:'自由落下', land:'踩到平台', bounce:'平台彈跳', hurt:'受到傷害', heal:'生命恢復', death:'角色死亡', win:'勝利', lose:'失敗' };
+let styleId = 'shige', palIdx = 0, action = 'walk', frame = 0, playing = true, mirror = false, last = 0;
+let sheets = CFG.characters.map(c => Sprites.buildSheets(c, 2));
+const bigImgs = {};
+for (const st of CFG.styles) {
+  if (st.id === 'pixel') continue;
+  bigImgs[st.id] = {};
+  for (const pose of ['idle','walk1','walk2','jump','power','dive','down','win','lose']) {
+    const img = new Image(); img.src = 'assets/chars/' + st.id + '/' + pose + '.png';
+    bigImgs[st.id][pose] = img;
+  }
+}
+const $ = id => document.getElementById(id);
+function frameCount(a) { return styleId === 'pixel' ? Sprites.FRAMES[a].length : Sprites.BIG_POSES[a].length; }
+function frameImg(a, i) {
+  if (styleId === 'pixel') return sheets[palIdx][a][i % Sprites.FRAMES[a].length];
+  const poses = Sprites.BIG_POSES[a];
+  return bigImgs[styleId][poses[i % poses.length]];
+}
+CFG.styles.forEach(st => {
+  const b = document.createElement('button'); b.textContent = st.icon + ' ' + st.name; b.dataset.char = st.id;
+  if (st.id === styleId) b.classList.add('sel');
+  b.onclick = () => { styleId = st.id; frame = 0; [...$('chars').children].forEach(x => x.classList.toggle('sel', x.dataset.char === st.id)); $('palettes').style.display = st.id === 'pixel' ? 'block' : 'none'; refreshActionLabels(); drawSheet(); };
+  $('chars').appendChild(b);
 });
-function draw() {
-  ctx.fillStyle = '#8ad2f6'; ctx.fillRect(0,0,432,304);
-  ctx.fillStyle = '#2a9fd8'; ctx.fillRect(0,196,432,52);
-  ctx.fillStyle = '#f7dc8a'; ctx.fillRect(0,248,432,56);
-  ctx.fillStyle = '#c95f3d'; ctx.fillRect(0,248,432,10);
-  // ground baseline + collision box guides
-  ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.setLineDash([4,4]);
-  ctx.strokeRect(216-32, 212-32, 64, 64);
-  ctx.beginPath(); ctx.moveTo(0,244); ctx.lineTo(432,244); ctx.stroke();
-  ctx.setLineDash([]);
-  const flip = document.getElementById('flip').checked;
-  // map test frame onto engine state/frame/moving so pick() is exercised
-  const p = { x:216, y:212, state:action[2], moving:action[3],
-              frame: action[0]==='idle' ? frame*3 : frame,
-              facing: flip ? -1 : 1, divingDir: flip ? -1 : 1 };
-  const sel = PikaSprite.draw(ctx, p, document.getElementById('p2').checked ? 1 : 0);
-  document.getElementById('info').textContent =
-    action[1] + ' — 影格 ' + (sel[1]+1) + ' / ' + PikaSprite.counts[action[0]] +
-    '（' + sel[0] + '）';
+CFG.characters.forEach((c, i) => {
+  const b = document.createElement('button'); b.textContent = c.name;
+  if (i === 0) b.classList.add('sel');
+  b.onclick = () => { palIdx = i; [...$('palettes').children].forEach((x, j) => x.classList.toggle('sel', j === i)); drawSheet(); };
+  $('palettes').appendChild(b);
+});
+$('palettes').style.display = 'none';
+function refreshActionLabels() {
+  [...$('actions').children].forEach((b, j) => { const a = Sprites.ACTIONS[j]; b.textContent = NAMES[a] + '（' + frameCount(a) + '格）'; });
 }
-function step(d) {
-  const n = PikaSprite.counts[action[0]];
-  frame = (frame + d + n) % n; draw();
+Sprites.ACTIONS.forEach(a => {
+  const b = document.createElement('button');
+  if (a === action) b.classList.add('sel');
+  b.onclick = () => { action = a; frame = 0; [...$('actions').children].forEach((x, j) => x.classList.toggle('sel', Sprites.ACTIONS[j] === a)); };
+  $('actions').appendChild(b);
+});
+refreshActionLabels();
+$('playBtn').onclick = () => { playing = !playing; $('playBtn').textContent = playing ? '⏸ 暫停' : '▶ 播放'; };
+$('prevBtn').onclick = () => { playing = false; $('playBtn').textContent = '▶ 播放'; frame = (frame - 1 + frameCount(action)) % frameCount(action); };
+$('nextBtn').onclick = () => { playing = false; $('playBtn').textContent = '▶ 播放'; frame = (frame + 1) % frameCount(action); };
+$('mirrorBtn').onclick = () => mirror = !mirror;
+function drawSheet() {
+  const ctx = $('sheet').getContext('2d'); ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#16213a'; ctx.fillRect(0, 0, 560, 640);
+  Sprites.ACTIONS.forEach((a, row) => {
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '13px system-ui';
+    ctx.fillText(NAMES[a], 8, row * 58 + 34);
+    for (let i = 0; i < frameCount(a); i++) {
+      const img = frameImg(a, i);
+      if (img && (img.complete === undefined || img.complete)) ctx.drawImage(img, 110 + i * 60, row * 58 + 2, 52, 52);
+    }
+  });
 }
-document.getElementById('btnNext').onclick = () => { playing = false; syncPlay(); step(1); };
-document.getElementById('btnPrev').onclick = () => { playing = false; syncPlay(); step(-1); };
-const btnPlay = document.getElementById('btnPlay');
-function syncPlay(){ btnPlay.textContent = playing ? '⏸ 暫停' : '▶ 播放'; }
-btnPlay.onclick = () => { playing = !playing; syncPlay(); };
-document.getElementById('flip').onchange = draw;
-document.getElementById('p2').onchange = draw;
 function loop(ts) {
-  const fps = +document.getElementById('speed').value;
-  if (playing && ts - last >= 1000 / fps) { last = ts; step(1); }
   requestAnimationFrame(loop);
+  const fps = +$('fpsSel').value;
+  if (playing && ts - last > 1000 / fps) { last = ts; frame = (frame + 1) % frameCount(action); }
+  const ctx = $('big').getContext('2d'); ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#16213a'; ctx.fillRect(0, 0, 224, 272);
+  const img = frameImg(action, frame);
+  ctx.save();
+  if (mirror) { ctx.translate(224, 0); ctx.scale(-1, 1); }
+  if (img && (img.complete === undefined || img.complete)) {
+    if (styleId === 'pixel') ctx.drawImage(img, 0, 0, 224, 272);
+    else ctx.drawImage(img, 0, 24, 224, 224); // 腳底對齊底邊
+  }
+  ctx.restore();
+  if ($('gridChk').checked) {
+    ctx.strokeStyle = 'rgba(148,163,184,.25)';
+    for (let x = 0; x <= 224; x += 16) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 272); ctx.stroke(); }
+    for (let y = 0; y <= 272; y += 16) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(224, y); ctx.stroke(); }
+  }
+  const label = styleId === 'pixel' ? '東和像素 ' + CFG.characters[palIdx].name : CFG.styleOf(styleId).name;
+  $('info').textContent = label + '｜' + NAMES[action] + (mirror ? '（鏡像向左）' : '') + '｜第 ' + (frame + 1) + '/' + frameCount(action) + ' 格';
 }
-draw(); requestAnimationFrame(loop);
+drawSheet();
+setTimeout(drawSheet, 600); // 大頭 sprite 載入後重繪總覽
+requestAnimationFrame(loop);
 </script>
 </body>
 </html>
