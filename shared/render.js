@@ -276,8 +276,8 @@
     }); });
     // power-hit afterimages: hyper at prev, trail at prev2
     if (snap.ball.isPowerHit) {
-      drawBall(ctx, { x: snap.ball.prev2X, y: snap.ball.prev2Y, rotation: snap.ball.rotation }, 0.25);
-      drawBall(ctx, { x: snap.ball.prevX, y: snap.ball.prevY, rotation: snap.ball.rotation }, 0.5);
+      /* single faint trail only (two ghosts looked like two balls) */
+      drawBall(ctx, { x: snap.ball.prevX, y: snap.ball.prevY, rotation: snap.ball.rotation }, 0.22);
     }
     drawBall(ctx, snap.ball);
     drawNet(ctx, W);
@@ -288,9 +288,14 @@
       ctx.strokeStyle = 'rgba(255,210,60,.9)';
       ctx.beginPath(); ctx.arc(snap.ball.punch.x, snap.ball.punch.y, 14 - snap.ball.punch.r / 3, 0, 7); ctx.stroke();
     }
-    // score numerals top corners (original: plain white digits on sky)
-    score(ctx, snap.scores[0], 10, 8);
-    score(ctx, snap.scores[1], W - 76, 8);
+    // V4.1 score on dark plate (white digits were invisible on factory bg);
+    // right score shifted left so pause button never covers it
+    if (snap.phase !== 'menu') {
+      rect(ctx, 6, 4, 74, 50, 'rgba(10,30,55,.72)');
+      rect(ctx, W - 118, 4, 74, 50, 'rgba(10,30,55,.72)');
+      score(ctx, snap.scores[0], 10, 8);
+      score(ctx, snap.scores[1], W - 114, 8);
+    }
     // serve indicator
     const sx = snap.server === 0 ? 44 : W - 44;
     ctx.fillStyle = '#ffe45e';
@@ -322,14 +327,8 @@
     };
     drawScene(ctx, snap, { tick: opts.tick, clouds: opts.clouds, background: opts.background, bgImage: opts.bgImage });
     outlined(ctx, '師哥沙灘排球', 216, 44, 40, '#ffe45e');
-    outlined(ctx, 'VOLLEYBALL V3.9 · 私人遊玩', 216, 76, 15, '#ffffff');
-    const items = opts.items || ['單人打電腦', '同機雙人', '好友連線', '快速配對', '4人 PK', '練習模式', 'AI 對 AI 觀戰', '設定'];
-    items.forEach((it, i) => {
-      const y = 104 + i * 22;
-      const sel = i === (opts.selected || 0);
-      if (sel) { rect(ctx, 146, y - 11, 140, 22, 'rgba(20,50,100,.75)'); outlined(ctx, '▶ ' + it, 216, y, 17, '#ffe45e'); }
-      else outlined(ctx, it, 216, y, 16, '#ffffff');
-    });
+    outlined(ctx, 'VOLLEYBALL V4.1 · 私人遊玩', 216, 76, 15, '#ffffff');
+    outlined(ctx, '按下方「開始遊戲」選擇模式', 216, 150, 20, '#ffffff');
     outlined(ctx, '私人遊玩測試版 · 非官方', 216, 292, 11, 'rgba(255,255,255,.9)');
   }
 
