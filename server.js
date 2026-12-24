@@ -218,6 +218,7 @@ function armReadyTimer(room) {
 }
 
 function startGame(room) {
+  if (room.state === 'playing') return; // V4.1 double-start guard
   if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
   room.game = new Game({ winScore: room.settings.winScore, fps: room.settings.fps,
                          playerCount: room.settings.playerCount,
@@ -272,7 +273,7 @@ setInterval(() => {
 }, 1000).unref();
 
 function joinRoom(ws, room, name, spectate, host) {
-  const slot = room.players.findIndex(p => !p);
+  const slot = spectate ? -1 : room.players.findIndex(p => !p);
   if (slot === -1) {
     if (spectate) {
       room.spectators.add(ws); ws._room = room; ws._spectator = true;
@@ -334,6 +335,7 @@ wss.on('connection', ws => {
     const room = ws._room;
     switch (m.t) {
       case 'create': {
+        if (ws._room || queue.includes(ws)) { send(ws, { t: 'error', code: 'alreadyInRoom', message: '你已在房間/配對中，先離開再開新房' }); break; }
         const n = validNick(ws, m.name); if (!n) break;
         // V3.9: room code is digits only; host may pick e.g. 123, blank = auto
         const wanted = String(m.code != null ? m.code : (m.password || '')).trim();
@@ -348,6 +350,7 @@ wss.on('connection', ws => {
         break;
       }
       case 'join': {
+        if (ws._room || queue.includes(ws)) { send(ws, { t: 'error', code: 'alreadyInRoom', message: '你已在房間/配對中，先離開再加入' }); break; }
         const n = validNick(ws, m.name); if (!n) break;
         const code = String(m.code || '').trim();
         if (!validRoomCode(code)) {
@@ -413,6 +416,8 @@ wss.on('connection', ws => {
         break;
       }
       case 'quick': {
+        if (ws._room) { send(ws, { t: 'error', code: 'alreadyInRoom', message: '你已在房間中，先離開再快速配對' }); break; }
+        if (queue.includes(ws)) { send(ws, { t: 'queued', waiting: 1, need: ws._settings ? ws._settings.playerCount : 2, timeoutMs: QUEUE_TIMEOUT_MS }); break; }
         const n = validNick(ws, m.name); if (!n) break;
         ws._name = n;
         ws._settings = sanitizeSettings(m.settings);
@@ -468,6 +473,8 @@ wss.on('connection', ws => {
         const slot = r.players.findIndex(p => p && p.token === m.token);
         if (slot === -1) { send(ws, { t: 'error', code: 'badToken', message: '重連憑證無效' }); break; }
         const p = r.players[slot];
+        if (p.ws && p.ws !== ws) { const old = p.ws; old._room = null; old._side = -1;
+          try { old.close(4001, 'replaced'); } catch (e) {} } // V4.1 no double control
         p.ws = ws; p.online = true; p.disconnectedAt = 0;
         ws._room = r; ws._side = slot; ws._isHost = !!p.host;
         send(ws, { t: 'rejoined', code: r.code, side: slot, room: roomInfo(r),
@@ -478,7 +485,7 @@ wss.on('connection', ws => {
         break;
       }
       case 'ready': {
-        if (!room || ws._spectator) break;
+        if (!room || ws._spectator || room.state !== 'lobby' || !room.players[ws._side]) break;
         room.players[ws._side].ready = !!m.ready;
         room.lastActivity = Date.now();
         broadcastInfo(room);
@@ -503,14 +510,14 @@ wss.on('connection', ws => {
         break;
       }
       case 'pause': {
-        if (!room || ws._spectator) break;
+        if (!room || ws._spectator || room.state !== 'playing') break;
         room.paused = !!m.paused;
         broadcast(room, { t: 'paused', paused: room.paused, by: ws._side });
         broadcastInfo(room);
         break;
       }
       case 'rematch': {
-        if (!room || ws._spectator) break;
+        if (!room || ws._spectator || room.state !== 'ended' || !room.players[ws._side]) break;
         room.rematch[ws._side] = !!m.agree;
         broadcastInfo(room);
         if (room.rematch.every(Boolean) && room.players.every(p => p && (p.closed || p.online))) {
@@ -538,8 +545,12 @@ function detach(ws, explicit) {
   if (ws._spectator) { room.spectators.delete(ws); return; }
   const p = room.players[ws._side];
   if (!p || p.ws !== ws) return;   // already replaced by reconnect
-  if (explicit && room.state === 'lobby') {
+  if (explicit) {
     const leftSide = ws._side, leftName = p.name;
+    if (room.timer) { clearInterval(room.timer); room.timer = null; }
+    room.game = null; room.state = 'lobby'; room.paused = false;
+    room.players.forEach(q => { if (q && !q.isAI && !q.closed) q.ready = false; });
+    room.rematch = room.players.map(q => !!(q && (q.isAI || q.closed)));
     room.players[ws._side] = null;
     if (room.readyTimer) { clearTimeout(room.readyTimer); room.readyTimer = null; }
     if (p.host) { const nh = room.players.find(q => q && !q.isAI && !q.closed);
@@ -562,5 +573,5 @@ setInterval(() => {
   });
 }, 15000).unref();
 
-server.listen(PORT, () => console.log('shige-beach-volleyball-v3.9.1 listening on ' + PORT));
+server.listen(PORT, () => console.log('shige-beach-volleyball-v4.1 listening on ' + PORT));
 module.exports = { server, rooms };
