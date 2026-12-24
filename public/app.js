@@ -404,7 +404,7 @@ function drawPlatform(p, tick) {
   } else { // conveyor
     px(x, y, w, h, '#155e75'); px(x, y, w, 3, '#22d3ee'); px(x, y + h - 3, w, 3, '#0e7490');
     const dir = p.type === 'convL' ? -1 : 1;
-    const off = ((tick * 1.25 * dir) % 16 + 16) % 16;
+    const off = ((tick * 1.5 * dir) % 16 + 16) % 16;
     ctx.fillStyle = '#a5f3fc';
     for (let i = -16; i < w; i += 16) {
       const ax = x + i + off;
@@ -422,7 +422,7 @@ function playerAction(p, tick) {
   if (p.standing == null) return p.vy < -3 ? 'bounce' : 'fall';
   if (tick - p.landTick < 7) return 'land';
   const sp = Math.abs(p.vx);
-  if (sp > 2.1) return 'run';
+  if (sp > 2.6) return 'run';
   if (sp > 0.25) return 'walk';
   return 'idle';
 }
@@ -431,13 +431,13 @@ function render(s) {
   // 背景：地下通道磚牆
   ctx.fillStyle = '#10182e'; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#16213a';
-  const scrollOff = (s.tick * 1) % 32;
+  const scrollOff = ((s.scroll||0)) % 32; // 背景與平台同速捲動（舊版固定1px/tick與平台脫節）
   for (let y = -32 + scrollOff; y < H; y += 32) for (let x = WALL; x < W - WALL; x += 32) ctx.fillRect(x + 1, y + 1, 30, 30);
   // 左右牆
   for (const wx of [0, W - WALL]) {
     ctx.fillStyle = '#334155'; ctx.fillRect(wx, 0, WALL, H);
     ctx.fillStyle = '#475569';
-    for (let y = -16 + ((s.tick) % 16); y < H; y += 16) ctx.fillRect(wx + 2, y, WALL - 4, 2);
+    for (let y = -16 + (((s.scroll||0)) % 16); y < H; y += 16) ctx.fillRect(wx + 2, y, WALL - 4, 2);
   }
   // 頂部尖刺
   ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, W, 14);
@@ -448,7 +448,7 @@ function render(s) {
   ctx.fillStyle = 'rgba(148,163,184,.35)'; ctx.font = '11px system-ui'; ctx.textAlign = 'left';
   const floorOff = (s.tick * 0) ; // 深度標記隨樓層捲動由平台相對位置呈現
   ctx.fillText('B' + s.floor, WALL + 6, CFG.world.ceilingH + 16);
-  for (const p of s.platforms) drawPlatform(p, s.tick);
+  for (const p of s.platforms) if (p.state !== 'gone') drawPlatform(p, s.tick); // 旋轉翻完暫隱藏、恢復後再顯示
   // 玩家
   for (const p of s.players) {
     if (!p.alive && s.tick - (p.deathTick || p.landTick || 0) > 600) continue;
@@ -460,7 +460,7 @@ function render(s) {
     if (p.char === 'classic') {
       const frames = sheets[p.idx % 10][action]; // 經典配色依席位 1P~10P（1P黃2P綠）
       const frame = frames[Math.floor(s.tick / (60 / fps)) % frames.length];
-      DW = 34; DH = 41; dy = feetY - DH;
+      DW = 26; DH = 32; dy = feetY - DH;
       const dx = p.x + CFG.player.w / 2 - DW / 2;
       ctx.save();
       if (p.dir < 0) { ctx.translate(dx + DW, dy); ctx.scale(-1, 1); ctx.drawImage(frame, 0, 0, DW, DH); }
@@ -470,7 +470,7 @@ function render(s) {
       // 大頭小身體：排球姿勢對應下樓梯動作 + 特效調整（落下速度線/受傷紅閃震動/回復閃光/落地壓縮/奔跑前傾）
       const poses = Sprites.BIG_POSES[action] || ['idle'];
       const img = bigImgs[p.char] && bigImgs[p.char][poses[Math.floor(s.tick / (60 / fps)) % poses.length]];
-      DW = 54; DH = 54;
+      DW = 44; DH = 44;
       let squash = 1;
       if (action === 'land') squash = 0.86;
       if (action === 'bounce') squash = 1.06;
@@ -487,7 +487,7 @@ function render(s) {
         ctx.restore();
         if (action === 'hurt') { // 紅閃
           ctx.save(); ctx.globalAlpha = 0.28; ctx.fillStyle = '#ef4444';
-          ctx.beginPath(); ctx.arc(p.x + CFG.player.w / 2, feetY - 22, 20, 0, 7); ctx.fill(); ctx.restore();
+          ctx.beginPath(); ctx.arc(p.x + CFG.player.w / 2, feetY - 18, 16, 0, 7); ctx.fill(); ctx.restore();
         }
         if (action === 'fall' && p.vy > 4) { // 下墜速度線
           ctx.save(); ctx.strokeStyle = 'rgba(226,232,240,.5)'; ctx.lineWidth = 1;

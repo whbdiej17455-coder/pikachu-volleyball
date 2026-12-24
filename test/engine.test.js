@@ -38,7 +38,7 @@ function placeOn(game, type) {
   placeOn(g, 'normal');
   for (let t = 0; t < 30 && pl.standing == null; t++) Engine.step(g, [{}]);
   ok(pl.hp === 9, '普通平台落地 +1 hp=' + pl.hp);
-  for (let t = 0; t < 120; t++) Engine.step(g, [{}]);
+  for (let t = 0; t < 60; t++) Engine.step(g, [{}]); // 快節奏捲速下站120tick會被推到頂刺，60tick仍足以證明不持續回血
   ok(pl.hp === 9, '站在同一平台不持續回血 hp=' + pl.hp);
 }
 // 4. 尖刺扣血+無敵冷卻（不逐影格重複扣）
@@ -113,8 +113,13 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
     const v = Engine.validateMap(m.rows);
     rowsChecked += v.continuous;
     if (!v.ok) allOk = false;
-    // 安全主路線不得是尖刺/彈簧/易碎（不可連續必須扣血、不可唯一路線被踩塌）
-    for (const r of m.rows) if (['spike', 'spring', 'fragile', 'flip'].includes(r.safe.type)) allOk = false;
+    // 每層恰好一個階梯；特殊列下一列必回復、尖刺不連續（單平台鏈序列約束）
+    let lastSpike = -99;
+    m.rows.forEach((r, i) => {
+      if (r.platforms.length !== 1 || r.safe.type === 'fragile') allOk = false;
+      if (i > 0 && ['spike','spring','flip'].includes(m.rows[i-1].safe.type) && !['normal','convL','convR'].includes(r.safe.type)) allOk = false;
+      if (r.safe.type === 'spike') { if (i - lastSpike < 7) allOk = false; lastSpike = i; }
+    });
   }
   ok(allOk && rowsChecked === 100 * 200, '地圖生成連續模擬驗證（100 Seed x 200 列全通過，檢查 ' + rowsChecked + ' 列）');
   const m = Engine.generateMap(424242, 60, { floor: 90 });
@@ -131,11 +136,11 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
     for (const r of mm.rows.slice(1)) {
       thirds[Math.min(2, Math.floor((r.safe.x + r.safe.w / 2) / 128))]++;
       extras += r.platforms.length - 1;
-      specials += r.platforms.filter(p => !p.safe && p.type !== 'normal').length;
+      specials += r.platforms.filter(p => p.type !== 'normal').length;
     }
   }
-  ok(thirds.every(n => n > 400) && extras > 1000 && specials > 500,
-    '地圖變化性 左/中/右=' + thirds.join('/') + ' 額外平台=' + extras + ' 特殊=' + specials);
+  ok(thirds.every(n => n > 400) && extras === 0 && specials > 500,
+    '地圖變化性 左/中/右=' + thirds.join('/') + ' 每層單階梯額外平台=' + extras + ' 特殊=' + specials);
 }
 // 11. 高速下墜不穿透平台
 {
@@ -176,11 +181,11 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
 // 14. 精靈圖完整性：11 動作、每格 14x17、6 像素配色、7 款造型、大頭姿勢檔齊全
 {
   const fs = require('fs'), path = require('path');
-  let good = Sprites.ACTIONS.length === 11 && CFG.characters.length === 10 && CFG.styles.length === 15 && CFG.characters[0].name==='1P 黃' && CFG.characters[1].name==='2P 綠' && !CFG.isStyle('pixel') && !CFG.isStyle('shige');
+  let good = Sprites.ACTIONS.length === 11 && CFG.characters.length === 10 && CFG.styles.length === 20 && CFG.characters[0].name==='1P 黃' && CFG.characters[1].name==='2P 綠' && !CFG.isStyle('pixel') && !CFG.isStyle('shige');
   for (const a of Sprites.ACTIONS) for (const f of Sprites.FRAMES[a]) {
     if (f.length !== 17 || f.some(r => r.length !== 14)) good = false;
   }
-  ok(good, '11 種逐影格動作 x 14x17、經典10配色+14自訂共15款（師哥/像素已移除）');
+  ok(good, '11 種逐影格動作 x 14x17、經典10配色+19自訂共20款（師哥/像素已移除）');
   // 大頭 6 款 x 11 動作對應姿勢檔都存在（含死亡 down、失敗 lose）
   let filesOk = true, checked = 0;
   for (const st of CFG.styles) {
@@ -190,7 +195,7 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
       if (!fs.existsSync(path.join(__dirname, '..', 'public', 'assets', 'chars', st.id, pose + '.png'))) filesOk = false;
     }
   }
-  ok(filesOk, '大頭 14 款 x 11 動作姿勢檔齊全（檢查 ' + checked + ' 處對應，含死亡/失敗）');
+  ok(filesOk, '大頭 19 款 x 11 動作姿勢檔齊全（檢查 ' + checked + ' 處對應，含死亡/失敗）');
 }
 // 14b. 造型清洗：合法保留、非法回預設、舊數字轉像素；造型不影響物理
 {
@@ -213,7 +218,9 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
   for (let t = 0; t < 30 && pl.standing == null; t++) Engine.step(g, [{}]);
   ok(p.state === 'flipping' && p.timer > 0, '旋轉地板踩踏觸發翻轉倒數 timer=' + p.timer);
   for (let t = 0; t < CFG.physics.flipTicks + 5; t++) Engine.step(g, [{}]);
-  ok(!g.platforms.includes(p) && pl.standing == null, '旋轉地板翻完消失、玩家掉落');
+  ok(p.state === 'gone' && pl.standing == null, '旋轉地板翻完暫隱藏、玩家掉落');
+  for (let t = 0; t < CFG.physics.flipRestoreTicks + 5; t++) Engine.step(g, [{}]);
+  ok(p.state === 'solid', '旋轉地板翻完恢復（10人後到仍有路線）');
   const m = Engine.generateMap(42, 100, { floor: 80, disabledTypes: ['flip'] });
   ok(!m.rows.flatMap(r => r.platforms).some(q => q.type === 'flip'), '旋轉地板可開關停用（disabledTypes）');
 }

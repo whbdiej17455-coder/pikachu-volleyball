@@ -21,7 +21,7 @@ async function main() {
     ok((await page.$eval('h1', e => e.textContent)).includes('東和下樓梯'), '登入後大廳顯示');
     // 選人物：7 款卡片、點香蕉狗、localStorage 記住
     const cardCount = await page.$$eval('#chars button', els => els.length);
-    ok(cardCount === 15, '大廳選人物 15 款卡片（師哥/東和像素已移除、新 9 款加入）');
+    ok(cardCount === 20, '大廳選人物 20 款卡片（師哥/東和像素已移除）');
     await page.click('#chars button[data-char="banana"]');
     await sleep(200);
     const saved = await page.evaluate(() => localStorage.getItem('dh_char'));

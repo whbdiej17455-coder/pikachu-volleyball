@@ -12,8 +12,8 @@ const CFG = require('../shared/config.js');
 
 const seedCount = +(process.argv[2] || 10000);
 const floors = +(process.argv[3] || 100);
-// 每層 256px、列距約 56-86px：380 列約覆蓋 100 層以上（保守取整）
-const rowsPerSeed = Math.ceil(floors * CFG.floorPx / 68);
+// 每層 96px、列距約 42-64px（平均約53）：182 列約覆蓋 100 層
+const rowsPerSeed = Math.ceil(floors * CFG.floorPx / 53);
 const floorStarts = [1, 20, 45, 75, 120];       // 新手/普通/進階~困難/極限/無限(最高)
 const riseScales = [0.9, 1, 1.15];              // 不同平台速度
 const weightsScales = [0.7, 1, 1.4];            // 不同特殊平台比例
@@ -80,9 +80,9 @@ const summary = {
   totalRowsGenerated: seedCount * rowsPerSeed, rowsValidated: rowsChecked,
   unsolvableMaps: unsolvable, graphChecked, graphFails, minGraphPath,
   rowRetries: retries, fallbacks, chunkRegens,
-  safeThirds: thirds, extraPlatforms, typeCounts, maxRunSameDir,
+  safeThirds: thirds, extraPlatforms, singlePerRow: extraPlatforms === 0, typeCounts, maxRunSameDir,
   elapsedSec: Math.round((Date.now() - t0) / 100) / 10,
 };
 fs.writeFileSync(path.join(__dirname, 'mapgen-failures.json'), JSON.stringify(failures, null, 1));
 console.log(JSON.stringify(summary, null, 1));
-process.exit(unsolvable || graphFails ? 1 : 0);
+process.exit(unsolvable || graphFails || extraPlatforms ? 1 : 0);

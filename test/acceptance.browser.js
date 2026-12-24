@@ -18,10 +18,10 @@ async function main() {
     await page.fill('input[name=password]', 'test-pw');
     await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.click('button[type=submit]')]);
     const cards = await page.$$eval('#chars button', els => els.map(e => e.dataset.char));
-    ok(cards.length === 15 && !cards.includes('pixel') && !cards.includes('shige'), '選人物 15 款且無師哥/東和像素：' + cards.join('/'));
+    ok(cards.length === 20 && !cards.includes('pixel') && !cards.includes('shige'), '選人物 20 款且無師哥/東和像素：' + cards.join('/'));
     await page.screenshot({ path: __dirname + '/../screenshots/14-lobby-10chars.png' });
     // 新 4 款逐一選角進場（demo AI 局）+ 失敗動作結算
-    for (const id of ['vest', 'hero', 'sailor', 'rabbit', 'round', 'muscle', 'sonka', 'ten', 'patrick']) {
+    for (const id of ['vest', 'hero', 'sailor', 'rabbit', 'round', 'muscle', 'sonka', 'ten', 'patrick', 'xmaspika', 'coolpatrick', 'vestuncle', 'api', 'breadthief']) {
       await page.goto(`http://127.0.0.1:${PORT}/?demo=1&char=${id}&seed=20261224`, { waitUntil: 'networkidle' });
       await sleep(1800);
       const char = await page.evaluate(() => window.DHDebug.game().players[0].char);

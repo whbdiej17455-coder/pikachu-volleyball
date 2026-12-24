@@ -22,13 +22,13 @@
     const rise = Math.min(base.maxRise, base.baseRise + Math.max(0, floor - 1) * base.risePerFloor);
     return Object.assign({}, base, { rise });
   }
-  // ===== 地圖生成：Procedural Generation + Reachability Validation（2026-12-24 重大修正）=====
-  // 舊版缺陷：單一平台鏈、特殊平台（尖刺/彈簧/易碎/輸送帶）直接落在唯一主路線上，
-  // 可達公式只用中心距、忽略平台上升縮短落下時間、玩家落點位置、加減速與站立時間，
-  // 造成操作正確也到不了下一個平台的無解地圖。新版每列必有一塊「安全平台」構成
-  // 連續主路線（普通/輸送帶），尖刺/彈簧/易碎只作額外可選平台；每一列都用實際
-  // 物理參數模擬玩家移動+下墜驗證（92% 速度上限、6 tick 反應延遲、落點留邊距，
-  // 不要求極限操作），預生成 20 列連續驗證通過才進入遊戲。
+  // ===== 地圖生成：每層一個階梯（2026-12-25 比照參考站/原版單平台鏈）=====
+  // 使用者指出參考站每層只有一個階梯、我們同列多塊。改為每列恰好一塊平台，
+  // 特殊平台（尖刺/輸送帶/彈簧/旋轉）直接在唯一主路線上，以序列約束保證可通行：
+  // 尖刺間隔至少 6~8 列（落地回血可補回 -5、不連續必扣血）、尖刺/彈簧/旋轉下一列
+  // 必為普通/輸送帶回復列、彈簧彈跳頂點不撞頂刺、旋轉倒數內可離開且多人後到
+  // 落地重置倒數+翻完恢復。每列以實際物理模擬驗證（92% 速度、6 tick 反應延遲、
+  // 落點留邊距），預生成 20 列連續驗證通過才進入遊戲，視野內平台永不更換。
   const MAPGEN = {
     lookaheadRows: 20,      // 預生成並連續驗證的列數
     minPathRows: 10,        // 多層前瞻至少連續可通行列數
@@ -36,7 +36,8 @@
     maxChunkRetries: 8,     // 整段重生成上限（防無限迴圈）
     reactionTicks: 6,       // 驗證時預留的反應延遲（0.1 秒）
     speedFactor: 0.92,      // 驗證只用 92% 最大速度，保留容錯
-    landMargin: 5,          // 落點中心距安全平台邊緣至少保留 px
+    landMargin: 5,          // 落點中心距平台邊緣至少保留 px
+    spikeCooldown: { easy: 8, normal: 7, hard: 6 }, // 兩塊尖刺平台之間至少間隔列數（回血補償）
   };
   const PW = CFG.player.w, PHH = CFG.player.h;
   function fallTime(gap, rise) {
@@ -64,7 +65,7 @@
     const gap = safe.y - fromPlat.y;
     // 正規化座標：出發平台放在典型高度，頂部尖刺時限因此真實計入
     const yOff = 300 - fromPlat.y;
-    const plats = [{ type: fromPlat.type, x: fromPlat.x, y: fromPlat.y + yOff, w: fromPlat.w, safe: false, from: true, timer: fromPlat.type === 'fragile' ? PH.fragileTicks : fromPlat.type === 'flip' ? PH.flipTicks : 0, gone: false }];
+    const plats = [{ type: fromPlat.type, x: fromPlat.x, y: fromPlat.y + yOff, w: fromPlat.w, safe: false, from: true, timer: fromPlat.type === 'fragile' ? PH.fragileTicks : fromPlat.type === 'flip' ? PH.flipTicks : 0, gone: false, cracking: fromPlat.type === 'flip' || fromPlat.type === 'fragile' }];
     for (const p of rowPlatforms) plats.push({ type: p.type, x: p.x, y: p.y + yOff, w: p.w, safe: !!p.safe, from: false, timer: 0, gone: false });
     const targetCx = safe.x + safe.w / 2;
     let x = startX != null ? startX : fromPlat.x + fromPlat.w / 2 - PW / 2;
@@ -82,15 +83,23 @@
       // 控制器：站立時走向能落到目標的出口；空中對準目標中心
       let wantVx;
       if (standing && standing.from) {
-        const aligned = Math.abs(pcx - targetCx) < standing.w / 2;
-        // 已對準目標時選總移動成本（走到出口+落下修正）最小的邊緣離開
-        const costL = Math.abs(standing.x - pcx) + Math.abs(targetCx - standing.x);
-        const costR = Math.abs(standing.x + standing.w - pcx) + Math.abs(targetCx - (standing.x + standing.w));
-        const dir = aligned ? (costL <= costR ? -1 : 1)
-          : (Math.sign(targetCx - (standing.x + standing.w / 2)) || 1);
-        wantVx = aligned ? dir * maxVx : Math.max(-maxVx, Math.min(maxVx, (targetCx - pcx) / 10));
+        // 出口方向固定不翻覆：目標在左/右外側往該側走，目標在正下方往最近邊緣走
+        // （舊控制器對準時在邊緣左右翻向、站到被頂刺，圖驗證任意落點會暴露）
+        const scx = standing.x + standing.w / 2;
+        let dir = targetCx < standing.x ? -1 : targetCx > standing.x + standing.w ? 1 : (pcx <= scx ? -1 : 1);
+        // 平台貼牆時該側出口被牆擋住（玩家寬度出不去），改走另一側再空中修正回來
+        const canLeft = standing.x - PW + 2 > WALL, canRight = standing.x + standing.w - 2 < W - WALL - PW;
+        if (dir < 0 && !canLeft && canRight) dir = 1;
+        if (dir > 0 && !canRight && canLeft) dir = -1;
+        const edgeCx = dir < 0 ? standing.x : standing.x + standing.w;
+        // 慢速靠邊掉落（全速衝出會飛過目標）：接近邊緣減速、保留最小穿越速度
+        wantVx = Math.max(-maxVx, Math.min(maxVx, (edgeCx - pcx) / 7 + dir * 1.7
+          - (standing.type === 'convL' ? -PH.conveyorSpeed : standing.type === 'convR' ? PH.conveyorSpeed : 0))); // 補償輸送帶推力
       } else {
-        wantVx = Math.max(-maxVx, Math.min(maxVx, (targetCx - pcx) / 9));
+        // 空中預測修正：依剩餘落下時間算需要的水平速度，對準目標中心
+        const dy = Math.max(0, safe.y - (y + PHH));
+        const tFall = Math.max(4, dy / 6);
+        wantVx = Math.max(-maxVx, Math.min(maxVx, (targetCx - pcx) / tFall * 1.15));
       }
       if (tick >= MAPGEN.reactionTicks) {
         const accel = PH.moveAccel * (standing ? 1 : PH.airControl);
@@ -122,8 +131,23 @@
             }
           }
           if (landed) {
-            if (landed.type === 'spike') return { ok: false, reason: 'spike-landing', tick };
-            if (landed.type === 'spring') { vy = PH.springVy; y = landed.y - PHH; continue; }
+            if (landed.type === 'spike') {
+              // 單平台鏈尖刺在主路線上：落地扣血彈起為原版機制，序列約束保證不連續、
+              // 前後回復列回血補償；此處驗證彈起位置可銜接下一列（下一列轉移另行模擬）
+              const cx2 = x + PW / 2;
+              if (cx2 < landed.x + MAPGEN.landMargin || cx2 > landed.x + landed.w - MAPGEN.landMargin)
+                return { ok: false, reason: 'edge-landing', tick, landX: x };
+              return { ok: true, landX: x, tick, gap, damage: CFG.hp.spikeDamage };
+            }
+            if (landed.type === 'spring') {
+              // 彈簧在主路線上：驗證彈跳頂點不必然撞頂部尖刺，落點銜接下一列另行模擬
+              const apexY = landed.y - PHH - (PH.springVy * PH.springVy) / (2 * PH.gravity);
+              if (apexY < CEIL + 8) return { ok: false, reason: 'spring-ceiling', tick, landX: x };
+              const cx3 = x + PW / 2;
+              if (cx3 < landed.x + MAPGEN.landMargin || cx3 > landed.x + landed.w - MAPGEN.landMargin)
+                return { ok: false, reason: 'edge-landing', tick, landX: x };
+              return { ok: true, landX: x, tick, gap, bounced: true };
+            }
             if (landed.safe) {
               const cx = x + PW / 2;
               if (cx < landed.x + MAPGEN.landMargin || cx > landed.x + landed.w - MAPGEN.landMargin)
@@ -153,17 +177,32 @@
   }
   
 
-  // 生成一列候選：安全平台（主路線）+ 0~2 塊額外平台（特殊種類只在這裡）
+  // 生成一列候選：每列恰好一塊階梯平台（單平台鏈），種類依權重+序列約束
+  function pickRowType(state, floor, opts) {
+    const d = difficultyAt(floor, opts.difficulty);
+    if (floor <= 2) return 'normal';
+    const prev = state.lastType || 'normal';
+    const recoveryOnly = ['spike', 'spring', 'flip'].includes(prev); // 特殊列下一列必回復
+    const weights = {};
+    for (const k in d.weights) {
+      if (opts.disabledTypes && opts.disabledTypes.includes(k)) continue;
+      if (recoveryOnly && !['normal', 'convL', 'convR'].includes(k)) continue;
+      if (k === 'spike' && (state.sinceSpike == null ? 99 : state.sinceSpike) < MAPGEN.spikeCooldown[d.id]) continue;
+      weights[k] = d.weights[k] * (k === 'normal' ? 1 : (opts.weightsScale || 1));
+    }
+    if (!Object.keys(weights).length) return 'normal';
+    return pickType(state.rng, weights, 1);
+  }
   function genRowCandidate(state, prevSafe, floor, opts) {
     const rng = state.rng, d = difficultyAt(floor, opts.difficulty);
     const rise = d.rise * (opts.riseScale || 1);
     const gap = d.gap[0] + rng() * (d.gap[1] - d.gap[0]);
     const y = prevSafe.y + gap;
     let w = Math.round(d.wMin + rng() * (d.wMax - d.wMin));
-    if ((opts.playerCount || 1) >= 4) w += 8; // 多人同站安全平台略加寬
+    if ((opts.playerCount || 1) >= 4) w += 8; // 多人同站同一階梯略加寬
     const t = fallTime(gap, rise);
-    const maxShift = Math.max(24, prevSafe.w / 2 + PH.maxMove * 0.88 * t + w / 2 - PW / 2 - MAPGEN.landMargin - 16);
-    // 變化性：小/中/大偏移混合，方向 55% 延續（避免左右左右固定節奏）
+    const maxShift = Math.max(24, prevSafe.w / 2 + PH.maxMove * 0.70 * t + w / 2 - PW / 2 - MAPGEN.landMargin - 20);
+    // 變化性：小/中/大偏移混合，方向 60% 延續（避免左右左右固定節奏）
     const u = rng();
     const mag = u < 0.12 ? maxShift * rng() * 0.35 : u < 0.45 ? maxShift * (0.45 + 0.35 * rng()) : maxShift * (0.8 + 0.2 * rng());
     let dir = rng() < 0.6 ? state.lastDir : -state.lastDir;
@@ -171,27 +210,9 @@
     if (prevCx < W * 0.28) dir = 1; else if (prevCx > W * 0.72) dir = -1;
     let cx = prevCx + dir * mag;
     cx = Math.max(WALL + w / 2, Math.min(W - WALL - w / 2, cx));
-    let safeType = floor <= 2 ? 'normal' : (rng() < 0.76 ? 'normal' : (rng() < 0.5 ? 'convL' : 'convR'));
-    if (opts.disabledTypes && opts.disabledTypes.includes(safeType)) safeType = 'normal';
-    const safe = { id: state.nextId++, type: safeType, x: Math.round(cx - w / 2), y, w, state: 'solid', timer: 0, safe: true };
-    const platforms = [safe];
-    // 額外平台：同列高度、與安全平台不重疊（不攔截主路線落點）、種類隨機含特殊
-    let extraCount = 0;
-    if (rng() < d.extraProb * (opts.extraScale || 1)) extraCount = 1;
-    if (extraCount && rng() < 0.3) extraCount = 2;
-    const sides = rng() < 0.5 ? [-1, 1] : [1, -1];
-    for (let i = 0; i < extraCount; i++) {
-      const ew = Math.round(56 + rng() * 32);
-      let type = pickType(rng, d.weights, opts.weightsScale);
-      if (opts.disabledTypes && opts.disabledTypes.includes(type)) type = 'normal';
-      let placed = null;
-      for (const side of [sides[i], -sides[i]]) {
-        const ex = side < 0 ? safe.x - 12 - rng() * 28 - ew : safe.x + safe.w + 12 + rng() * 28;
-        if (ex >= WALL && ex + ew <= W - WALL) { placed = { id: state.nextId++, type, x: Math.round(ex), y, w: ew, state: 'solid', timer: 0, safe: false }; break; }
-      }
-      if (placed) platforms.push(placed);
-    }
-    return { y, floor, rise, safe, platforms, dir };
+    const type = pickRowType(state, floor, opts);
+    const safe = { id: state.nextId++, type, x: Math.round(cx - w / 2), y, w, state: 'solid', timer: 0, safe: true };
+    return { y, floor, rise, safe, platforms: [safe], dir };
   }
   function fallbackRow(state, prevSafe, floor, opts) {
     // 備援安全配置：仍隨機偏移（非固定樣板），寬平台、最小間距、普通型
@@ -213,7 +234,7 @@
     for (let attempt = 0; attempt <= MAPGEN.maxChunkRetries; attempt++) {
       const rows = []; lastRows = rows;
       let prevSafe = startSafe, landX = state.landX != null ? state.landX : null, okAll = true;
-      const savedDir = state.lastDir;
+      const savedDir = state.lastDir, savedType = state.lastType, savedSince = state.sinceSpike;
       for (let i = 0; i < rowCount; i++) {
         const floor = floorAtY(prevSafe.y);
         let row = null, sim = null;
@@ -234,6 +255,8 @@
         }
         if (!sim.ok) { okAll = false; break; }
         state.lastDir = row.dir || state.lastDir;
+        state.sinceSpike = row.safe.type === 'spike' ? 0 : (state.sinceSpike == null ? 99 : state.sinceSpike + 1);
+        state.lastType = row.safe.type;
         rows.push(row); prevSafe = row.safe; landX = sim.landX;
       }
       if (okAll && rows.length >= Math.min(rowCount, MAPGEN.minPathRows)) {
@@ -242,7 +265,7 @@
         return rows;
       }
       state.stats.chunkRegens++;
-      state.lastDir = savedDir;
+      state.lastDir = savedDir; state.lastType = savedType; state.sinceSpike = savedSince;
     }
     if (!lastRows.length) lastRows = [fallbackRow(state, startSafe, floorAtY(startSafe.y), opts)];
     return lastRows; // 理論上到不了；保留最後一段避免遊戲卡死（stats 會揭露）
@@ -251,8 +274,8 @@
   // 獨立地圖生成（壓力測試/重現用）：同 Seed 必產生相同地圖
   function generateMap(seed, rowCount, opts) {
     opts = opts || {};
-    const state = { rng: mulberry32(seed >>> 0), nextId: 1, lastDir: 1, stats: { rowRetries: 0, fallbacks: 0, chunks: 0, chunkRegens: 0 } };
-    const startSafe = { id: state.nextId++, type: 'normal', x: W / 2 - 64, y: 252, w: 128, state: 'solid', timer: 0, safe: true };
+    const state = { rng: mulberry32(seed >>> 0), nextId: 1, lastDir: 1, lastType: 'normal', sinceSpike: 99, stats: { rowRetries: 0, fallbacks: 0, chunks: 0, chunkRegens: 0 } };
+    const startSafe = { id: state.nextId++, type: 'normal', x: W / 2 - 52, y: 252, w: 104, state: 'solid', timer: 0, safe: true };
     const floorStart = opts.floor || 1;
     const floorAtY = y => Math.max(1, Math.floor(floorStart + Math.max(0, y - 252) / CFG.floorPx));
     const rows = [{ y: 252, floor: floorStart, rise: difficultyAt(floorStart, opts.difficulty).rise * (opts.riseScale || 1), safe: startSafe, platforms: [startSafe] }];
@@ -279,12 +302,11 @@
     let graphPath = 0;
     if (opts.graph) {
       const reachRows = new Set([0]);
-      let frontier = rows[0].platforms.filter(p => p.type !== 'spike');
+      let frontier = rows[0].platforms.slice();
       for (let i = 1; i < rows.length; i++) {
         const next = [];
         for (const from of frontier) {
           for (const to of rows[i].platforms) {
-            if (to.type === 'spike') continue;
             let sim = { ok: false };
             for (const fx of [0.25, 0.5, 0.75]) {
               sim = simulateTransition(from, [Object.assign({}, to, { safe: true })], rows[i].rise,
@@ -318,7 +340,7 @@
       seed, tick: 0, scroll: 0, floor: 1, over: false,
       players: [], platforms: [], events: [],
       maxFloor: opts.maxFloor || 0, // 0=無限；100=百層挑戰
-      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'original-quality-20261224',
+      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'single-20261225',
       startedAtTick: 0,
     };
     const names = opts.players && opts.players.length ? opts.players : [{ name: '玩家1', char: 0 }];
@@ -326,7 +348,7 @@
       game.players.push({
         idx: i, name: String(p.name || ('玩家' + (i + 1))).slice(0, 12),
         char: CFG.sanitizeStyle(p.char != null ? p.char : CFG.defaultStyle), // 造型只影響外觀，不影響物理
-        x: W / 2 - CFG.player.w / 2 + (i - (Math.min(names.length, 10) - 1) / 2) * (Math.min(names.length, 10) > 6 ? 32 : 34), y: 214,
+        x: W / 2 - CFG.player.w / 2 + (i - (Math.min(names.length, 10) - 1) / 2) * (Math.min(names.length, 10) > 6 ? 30 : 32), y: 214,
         vx: 0, vy: 0, dir: 1, hp: game.hpOverride || CFG.player.startHp,
         alive: true, standing: null, invincible: 0, hurtFlash: 0, healFlash: 0,
         landTick: -99, deathTick: 0, deathCause: '', bestFloor: 1, input: { left: false, right: false },
@@ -334,8 +356,8 @@
       });
     });
     // 初始平台 + 預生成 20 列已驗證地圖（安全主路線，見 MAPGEN）
-    const state = { rng, nextId: 1, lastDir: rng() < 0.5 ? -1 : 1, stats: { rowRetries: 0, fallbacks: 0, chunks: 0, chunkRegens: 0 } };
-    const startSafe = { id: state.nextId++, type: 'normal', x: W / 2 - 64, y: 252, w: 128, state: 'solid', timer: 0, safe: true };
+    const state = { rng, nextId: 1, lastDir: rng() < 0.5 ? -1 : 1, lastType: 'normal', sinceSpike: 99, stats: { rowRetries: 0, fallbacks: 0, chunks: 0, chunkRegens: 0 } };
+    const startSafe = { id: state.nextId++, type: 'normal', x: W / 2 - 52, y: 252, w: 104, state: 'solid', timer: 0, safe: true };
     game.platforms.push(startSafe);
     game._gen = state;
     game._genOpts = { playerCount: game.players.length, riseScale: Math.min(game.riseScale, 1.5), difficulty: game.difficulty, disabledTypes: game.disabledTypes }; // 驗證上升倍率上限1.5（設計範圍外倍率不致生成卡死）
@@ -382,12 +404,15 @@
       if ((p.type === 'fragile' && p.state === 'cracking') || (p.type === 'flip' && p.state === 'flipping')) {
         p.timer--;
         if (p.timer <= 0) {
-          p.state = 'gone'; emit(game, p.type === 'flip' ? 'flip' : 'collapse', { plat: p.id });
+          p.state = 'gone'; p.timer = PH.flipRestoreTicks; emit(game, p.type === 'flip' ? 'flip' : 'collapse', { plat: p.id });
           for (const pl of game.players) if (pl.standing === p.id) { pl.standing = null; pl.vy = 0; }
         }
+      } else if (p.type === 'flip' && p.state === 'gone') {
+        // 單平台鏈+10人共用：翻完恢復，後到玩家仍有路線（平台持續上升不會無限等待）
+        if (--p.timer <= 0) { p.state = 'solid'; p.timer = 0; emit(game, 'fliprestore', { plat: p.id }); }
       }
     }
-    game.platforms = game.platforms.filter(p => p.y > -40 && p.state !== 'gone');
+    game.platforms = game.platforms.filter(p => p.y > -40 && !(p.state === 'gone' && p.type !== 'flip'));
     // 生成新地圖段：尾端安全平台進入緩衝區前，預生成下一段 20 列並驗證後才加入；
     // 已在玩家視野內的平台永不更換/消失/瞬移。
     // 分小段（3 列）提前在視野外生成驗證，單幀工作量有上限、不卡頓；緩衝維持約 20 列
@@ -487,12 +512,14 @@
     if (p.type === 'flip' && p.state === 'solid') {
       p.state = 'flipping'; p.timer = PH.flipTicks;
       emit(game, 'flipstart', { plat: p.id });
+    } else if (p.type === 'flip' && p.state === 'flipping') {
+      p.timer = PH.flipTicks; // 後到玩家落地重置倒數，避免第一人觸發害後面的人無路
     }
   }
 
   function snapshot(game) {
     return {
-      tick: game.tick, floor: game.floor, over: game.over, seed: game.seed, difficulty: game.difficulty, rise: difficultyAt(game.floor, game.difficulty).rise * game.riseScale, genStats: game._gen ? game._gen.stats : null,
+      tick: game.tick, scroll: Math.round(game.scroll*10)/10, floor: game.floor, over: game.over, seed: game.seed, difficulty: game.difficulty, rise: difficultyAt(game.floor, game.difficulty).rise * game.riseScale, genStats: game._gen ? game._gen.stats : null,
       platforms: game.platforms.map(p => ({ id: p.id, type: p.type, x: Math.round(p.x), y: Math.round(p.y * 10) / 10, w: p.w, state: p.state, timer: p.timer, safe: !!p.safe })),
       players: game.players.map(p => ({
         idx: p.idx, name: p.name, char: p.char, x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,

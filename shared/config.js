@@ -3,32 +3,33 @@
   const cfg = {
     world: { w: 384, h: 512, wall: 16, ceilingH: 30 },
     tickHz: 60,
-    player: { w: 24, h: 32, maxHp: 12, startHp: 12 },
+    player: { w: 18, h: 26, maxHp: 12, startHp: 12 },
     physics: {
-      gravity: 0.35,          // px/tick^2
-      maxFall: 7.5,           // px/tick
-      moveAccel: 0.55,        // px/tick^2
-      moveDecel: 0.7,
-      maxMove: 2.7,           // px/tick (~162 px/s)
-      airControl: 0.85,
-      springVy: -9.6,
-      spikeBounceVy: -4.2,
-      conveyorSpeed: 1.25,    // px/tick
+      gravity: 0.50,          // px/tick^2
+      maxFall: 9.5,           // px/tick
+      moveAccel: 0.75,        // px/tick^2
+      moveDecel: 0.95,
+      maxMove: 3.3,           // px/tick (~198 px/s，與捲速成比例校準）
+      airControl: 0.90,
+      springVy: -11.5,
+      spikeBounceVy: -4.8,
+      conveyorSpeed: 1.5,    // px/tick
       invincibleTicks: 90,    // 受傷無敵 1.5 秒（含閃爍），避免被同一平台頂著連續扣血
       fragileTicks: 26,       // 舊易碎倒數（保留相容；原版無易碎，生成已移除）
-      flipTicks: 36,          // 旋轉地板踩踏後翻轉倒數 (~0.6s，站上後有機會離開）
+      flipTicks: 32,          // 旋轉地板翻轉倒數 (~0.53s，快節奏仍來得及離開）
+      flipRestoreTicks: 75,   // 旋轉地板翻完後恢復 tick（10人共用：後到玩家仍有路線）
     },
     hp: { normalHeal: 1, spikeDamage: 5, ceilingDamage: 5 },
-    platform: { h: 12, minW: 64, maxW: 96, gapMin: 58, gapMax: 82 },
+    platform: { h: 10, minW: 52, maxW: 80, gapMin: 44, gapMax: 62 },
     // 原版三難度（簡單/普通/困難）：改變地板出現模式與捲速；樓層越深捲速漸增（公開研究校準，精確值待原版實測）
     difficulties: {
-      easy:   { id:'easy',   name:'簡單', baseRise:0.80, risePerFloor:0.006, maxRise:1.55, wMin:80, wMax:96, gap:[54,68], extraProb:0.40, weights:{normal:58,spike:6,spring:8,convL:9,convR:9,flip:5} },
-      normal: { id:'normal', name:'普通', baseRise:1.00, risePerFloor:0.008, maxRise:1.90, wMin:74, wMax:92, gap:[58,76], extraProb:0.60, weights:{normal:45,spike:12,spring:8,convL:10,convR:10,flip:7} },
-      hard:   { id:'hard',   name:'困難', baseRise:1.25, risePerFloor:0.010, maxRise:2.20, wMin:66, wMax:86, gap:[60,82], extraProb:0.80, weights:{normal:34,spike:18,spring:8,convL:11,convR:11,flip:9} },
+      easy:   { id:'easy',   name:'簡單', baseRise:1.45, risePerFloor:0.004, maxRise:2.30, wMin:62, wMax:80, gap:[42,54], weights:{normal:70,spike:4,spring:6,convL:7,convR:7,flip:4} },
+      normal: { id:'normal', name:'普通', baseRise:1.85, risePerFloor:0.005, maxRise:2.90, wMin:56, wMax:74, gap:[46,60], weights:{normal:62,spike:6,spring:7,convL:9,convR:9,flip:5} },
+      hard:   { id:'hard',   name:'困難', baseRise:2.35, risePerFloor:0.006, maxRise:3.50, wMin:50, wMax:68, gap:[48,64], weights:{normal:54,spike:9,spring:8,convL:10,convR:10,flip:7} },
     },
     defaultDifficulty: 'normal',
-    floorPx: 256, // 每下降 256px 捲動 = 1 層（B1 起）
-    // 可選人物：經典原版人物（10 配色依席位）+ 14 款大頭小身體並存（師哥/東和像素已移除）。
+    floorPx: 96, // 每捲動 96px = 1 層：普通 111px/s 約 1.16 層/秒（參考站節奏校準 2026-12-25）
+    // 可選人物：經典原版人物（10 配色依席位）+ 19 款自訂並存（師哥/東和像素已移除）。
     // 只有外觀不同，碰撞/物理/能力完全相同；像素款配色依席位（characters）區分。
     styles: [
       { id: 'classic', name: '經典人物', icon: '🟨', main: '#f7c948' },
@@ -46,6 +47,11 @@
       { id: 'sonka',  name: 'Sonka',    icon: '🌸', main: '#f9a8d4' },
       { id: 'ten',    name: '10哥',     icon: '🎩', main: '#334155' },
       { id: 'patrick', name: '派大星哥', icon: '⭐', main: '#fb7185' },
+      { id: 'xmaspika', name: '聖誕皮卡', icon: '🎄', main: '#facc15' },
+      { id: 'coolpatrick', name: '酷派大星', icon: '🕶️', main: '#fb923c' },
+      { id: 'vestuncle', name: '背心阿民', icon: '🦺', main: '#f97316' },
+      { id: 'api', name: '阿皮', icon: '🐱', main: '#9ca3af' },
+      { id: 'breadthief', name: '麵包小偷', icon: '🍞', main: '#d97706' },
     ],
     defaultStyle: 'classic',
     // 經典人物 10 配色（1P 黃、2P 綠為原版，其餘 8 色擴充）
