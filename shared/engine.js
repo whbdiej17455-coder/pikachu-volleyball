@@ -340,24 +340,31 @@
       seed, tick: 0, scroll: 0, floor: 1, over: false,
       players: [], platforms: [], events: [],
       maxFloor: opts.maxFloor || 0, // 0=無限；100=百層挑戰
-      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'single-20261225',
+      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'spawnfix-20261225',
       startedAtTick: 0,
     };
-    const names = opts.players && opts.players.length ? opts.players : [{ name: '玩家1', char: 0 }];
-    names.slice(0, 10).forEach((p, i) => {
+    const names = (opts.players && opts.players.length ? opts.players : [{ name: '玩家1', char: 0 }]).slice(0, 10);
+    // 出生安全（2026-12-25 修復）：舊版出生分散 270px、起始平台僅 104px，
+    // 外側玩家下方無平台直接掉落死亡（10人無操作3秒實測56/200死亡）。
+    // 改為起始安全平台寬度隨人數放大、全員出生即站在平台上（不加無敵、比照原版）；
+    // 起始平台為開局專用寬平台，之後每層一個階梯規則不變。
+    const n = names.length;
+    const spacing = n > 6 ? 26 : 32;
+    const startW = Math.min(W - WALL * 2, Math.max(104, (n - 1) * spacing + CFG.player.w + 36));
+    const state = { rng, nextId: 1, lastDir: rng() < 0.5 ? -1 : 1, lastType: 'normal', sinceSpike: 99, stats: { rowRetries: 0, fallbacks: 0, chunks: 0, chunkRegens: 0 } };
+    const startSafe = { id: state.nextId++, type: 'normal', x: Math.round(W / 2 - startW / 2), y: 252, w: startW, state: 'solid', timer: 0, safe: true, start: true };
+    names.forEach((p, i) => {
       game.players.push({
         idx: i, name: String(p.name || ('玩家' + (i + 1))).slice(0, 12),
         char: CFG.sanitizeStyle(p.char != null ? p.char : CFG.defaultStyle), // 造型只影響外觀，不影響物理
-        x: W / 2 - CFG.player.w / 2 + (i - (Math.min(names.length, 10) - 1) / 2) * (Math.min(names.length, 10) > 6 ? 30 : 32), y: 214,
+        x: W / 2 - CFG.player.w / 2 + (i - (n - 1) / 2) * spacing, y: startSafe.y - CFG.player.h,
         vx: 0, vy: 0, dir: 1, hp: game.hpOverride || CFG.player.startHp,
-        alive: true, standing: null, invincible: 0, hurtFlash: 0, healFlash: 0,
-        landTick: -99, deathTick: 0, deathCause: '', bestFloor: 1, input: { left: false, right: false },
+        alive: true, standing: startSafe.id, invincible: 0, hurtFlash: 0, healFlash: 0,
+        landTick: 0, deathTick: 0, deathCause: '', bestFloor: 1, input: { left: false, right: false },
         ai: !!p.ai,
       });
     });
     // 初始平台 + 預生成 20 列已驗證地圖（安全主路線，見 MAPGEN）
-    const state = { rng, nextId: 1, lastDir: rng() < 0.5 ? -1 : 1, lastType: 'normal', sinceSpike: 99, stats: { rowRetries: 0, fallbacks: 0, chunks: 0, chunkRegens: 0 } };
-    const startSafe = { id: state.nextId++, type: 'normal', x: W / 2 - 52, y: 252, w: 104, state: 'solid', timer: 0, safe: true };
     game.platforms.push(startSafe);
     game._gen = state;
     game._genOpts = { playerCount: game.players.length, riseScale: Math.min(game.riseScale, 1.5), difficulty: game.difficulty, disabledTypes: game.disabledTypes }; // 驗證上升倍率上限1.5（設計範圍外倍率不致生成卡死）

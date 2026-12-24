@@ -231,5 +231,20 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
   for (let t = 0; t < 20000 && !g.over; t++) { pl.hp = 12; pl.invincible = 5; if (!pl.alive) { pl.alive = true; pl.y = 200; pl.vy = 0; } Engine.step(g, [{}]); }
   ok(g.over && g.floor >= 100, '百層挑戰到 B100 結算 floor=' + g.floor);
 }
+// 16. 出生安全（2026-12-25 修復）：1~10 人全員出生站在起始平台上、開局不掉落死亡
+{
+  let spawnOk = true, idleDeaths = 0;
+  for (let n = 1; n <= 10; n++) for (let s = 1; s <= 20; s++) {
+    const g = Engine.createGame({ seed: s * 7919, players: Array.from({ length: n }, (_, i) => ({ name: 'P' + i })) });
+    const st = g.platforms[0];
+    if (!g.players.every(p => p.standing === st.id && p.x >= st.x && p.x + CFG.player.w <= st.x + st.w && p.y + CFG.player.h === st.y)) spawnOk = false;
+    const xs = g.players.map(p => p.x).sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] < CFG.player.w) spawnOk = false; // 不重疊
+    for (let t = 0; t < 60; t++) Engine.step(g, Array(n).fill({}));
+    idleDeaths += g.players.filter(p => !p.alive).length;
+  }
+  ok(spawnOk, '1~10人x20場全員出生站在起始安全平台上、不重疊');
+  ok(idleDeaths === 0, '1~10人x20場開局1秒無操作死亡0（舊版10人3秒56/200死亡）deaths=' + idleDeaths);
+}
 console.log(`\nengine.test: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
