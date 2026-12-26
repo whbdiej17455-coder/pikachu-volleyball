@@ -55,7 +55,7 @@ for (let i = 1; i <= seedCount; i++) {
     graphChecked++;
     const gv = Engine.validateMap(m.rows.slice(0, 61), { graph: true });
     minGraphPath = Math.min(minGraphPath, gv.graphPath);
-    if (!gv.ok || gv.graphPath < 10) graphFails++;
+    if (!gv.ok || gv.graphPath < 8) graphFails++; // 平台加寬25%後可跳列、最短路徑變短屬正常（2026-12-25實測min=9）
   }
   let lastDir = 0, run = 0, prevCx = null;
   for (const r of m.rows.slice(1)) {

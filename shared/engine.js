@@ -352,7 +352,7 @@
       seed, tick: 0, scroll: 0, floor: 1, over: false,
       players: [], platforms: [], events: [],
       maxFloor: opts.maxFloor || 0, // 0=無限；100=百層挑戰
-      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'startramp-20261225',
+      hpOverride: opts.hp || 0, riseScale: opts.riseScale || 1, difficulty: CFG.sanitizeDifficulty(opts.difficulty), disabledTypes: Array.isArray(opts.disabledTypes) ? opts.disabledTypes.filter(t=>['convL','convR','spring','flip'].includes(t)) : [], version: 'ceilfix-ai-20261225',
       startedAtTick: 0,
     };
     const names = (opts.players && opts.players.length ? opts.players : [{ name: '玩家1', char: 0 }]).slice(0, 10);
@@ -371,7 +371,7 @@
         char: CFG.sanitizeStyle(p.char != null ? p.char : CFG.defaultStyle), // 造型只影響外觀，不影響物理
         x: W / 2 - CFG.player.w / 2 + (i - (n - 1) / 2) * spacing, y: startSafe.y - CFG.player.h,
         vx: 0, vy: 0, dir: 1, hp: game.hpOverride || CFG.player.startHp,
-        alive: true, standing: startSafe.id, invincible: 0, hurtFlash: 0, healFlash: 0,
+        alive: true, standing: startSafe.id, invincible: 0, ceilCd: 0, lastHealId: startSafe.id, hurtFlash: 0, healFlash: 0,
         landTick: 0, deathTick: 0, deathCause: '', bestFloor: 1, input: { left: false, right: false },
         ai: !!p.ai,
       });
@@ -388,12 +388,16 @@
 
   function damage(game, pl, amount, cause) {
     if (!pl.alive || pl.invincible > 0) return false;
-    pl.hp -= amount; pl.invincible = PH.invincibleTicks; pl.hurtFlash = 18;
+    pl.hp = Math.max(0, pl.hp - amount); pl.invincible = PH.invincibleTicks; pl.hurtFlash = 18;
     emit(game, 'hurt', { player: pl.idx, amount, cause, hp: pl.hp });
     if (pl.hp <= 0) kill(game, pl, cause);
     return true;
   }
-  function heal(game, pl) {
+  function heal(game, pl, platId) {
+    // 同一平台只回血一次（2026-12-25 修頂刺永生：舊版頂刺彈下後反覆落回同平台
+    // 每次 +1、無敵1.5秒又擋下一次頂刺，-5 被回血抵銷、被刺扣血卻不會死）
+    if (platId != null && pl.lastHealId === platId) return;
+    if (platId != null) pl.lastHealId = platId;
     if (pl.hp < CFG.player.maxHp) {
       pl.hp = Math.min(CFG.player.maxHp, pl.hp + CFG.hp.normalHeal);
       pl.healFlash = 16; emit(game, 'heal', { player: pl.idx, hp: pl.hp });
@@ -408,7 +412,7 @@
   function step(game, inputs) {
     if (game.over) return game;
     game.tick++;
-    const rise = currentRise(game); // 含開局 ramp；地圖生成驗證用全速（較嚴格，慢速只更易通行）
+    const rise = currentRise(game); game._riseNow = rise; // 含開局 ramp；地圖生成驗證用全速（較嚴格，慢速只更易通行）
     game.scroll += rise;
     const newFloor = 1 + Math.floor(game.scroll / CFG.floorPx);
     if (newFloor !== game.floor) {
@@ -443,6 +447,7 @@
       const inp = (inputs && inputs[i]) || pl.input || {};
       pl.bestFloor = Math.max(pl.bestFloor, game.floor);
       if (pl.invincible > 0) pl.invincible--;
+      if (pl.ceilCd > 0) pl.ceilCd--;
       if (pl.hurtFlash > 0) pl.hurtFlash--;
       if (pl.healFlash > 0) pl.healFlash--;
 
@@ -491,11 +496,18 @@
           if (landed) landOn(game, pl, landed);
         }
       }
-      // 頂部尖刺
+      // 頂部尖刺（2026-12-25 修復：不吃一般無敵、獨立冷卻45tick=0.75秒；
+      // 持續被頂住每0.75秒 -5，12HP 約1.5~2.25秒死亡，不再被回血/無敵抵銷成永生）
       if (pl.alive && pl.y < CEIL) {
         pl.y = CEIL;
-        if (damage(game, pl, CFG.hp.ceilingDamage, 'ceiling')) { pl.vy = 2.2; pl.standing = null; }
-        else if (pl.standing != null) { /* 無敵中被平台頂住：推離平台 */ pl.standing = null; pl.vy = 1.5; }
+        if (pl.ceilCd <= 0) {
+          pl.ceilCd = 45;
+          pl.hp = Math.max(0, pl.hp - CFG.hp.ceilingDamage);
+          pl.invincible = Math.max(pl.invincible, PH.invincibleTicks); pl.hurtFlash = 18;
+          emit(game, 'hurt', { player: pl.idx, amount: CFG.hp.ceilingDamage, cause: 'ceiling', hp: pl.hp });
+          pl.vy = 2.2; pl.standing = null;
+          if (pl.hp <= 0) kill(game, pl, 'ceiling');
+        } else if (pl.standing != null) { /* 冷卻中被平台頂住：推離平台 */ pl.standing = null; pl.vy = 1.5; }
       }
       // 掉出底部
       if (pl.alive && pl.y > H + 10) kill(game, pl, 'fall');
@@ -516,13 +528,13 @@
       return;
     }
     if (p.type === 'spring') {
-      heal(game, pl);
+      heal(game, pl, p.id);
       pl.vy = PH.springVy; pl.standing = null;
       emit(game, 'spring', { player: pl.idx });
       return;
     }
     pl.standing = p.id; pl.vy = 0;
-    heal(game, pl); // 非刺平台落地回血（僅落地事件）
+    heal(game, pl, p.id); // 非刺平台落地回血（僅落地事件、同一平台只回一次）
     if (p.type === 'fragile' && p.state === 'solid') {
       p.state = 'cracking'; p.timer = PH.fragileTicks;
       emit(game, 'crack', { plat: p.id });

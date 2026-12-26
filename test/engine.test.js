@@ -2,6 +2,7 @@
 const Engine = require('../shared/engine.js');
 const CFG = require('../shared/config.js');
 const Sprites = require('../shared/sprites.js');
+const AI = require('../shared/ai.js');
 let pass = 0, fail = 0;
 function ok(cond, name) { if (cond) { pass++; console.log('PASS', name); } else { fail++; console.log('FAIL', name); } }
 function fresh(players, opts) { return Engine.createGame(Object.assign({ seed: 12345, players: players || [{ name: 'A', char: 'helmet' }] }, opts || {})); }
@@ -282,6 +283,57 @@ for (const [type, dir] of [['convL', -1], ['convR', 1]]) {
     transN++; if (sim.ok) transOk++;
   }
   ok(transOk === transN, 'ramp中段速度(2秒時' + Engine.rampFactor(120).toFixed(2) + '倍)安全路線過渡抽驗 ' + transOk + '/' + transN);
+}
+
+// 18. 頂刺扣血必死 + 同平台只回血一次（2026-12-25 使用者回報：被上面刺扣血條怎麼不會死）
+{
+  // 根因：舊版頂刺-5後彈下落回同平台每次+1回血、無敵1.5秒擋下一次頂刺，淨損約0永生
+  const g = fresh(); const pl = g.players[0];
+  const seq = [];
+  for (let t = 0; t < 3600 && !g.over; t++) { const b = pl.hp; Engine.step(g, [{}]); if (pl.hp !== b) seq.push(pl.hp); }
+  ok(!pl.alive && pl.deathCause === 'ceiling' && pl.hp === 0,
+    '無操作被推到頂刺持續接觸死亡 cause=' + pl.deathCause + ' hp序列=' + seq.join('->') + ' 用時' + (g.tick / 60).toFixed(2) + '秒');
+  ok(seq.filter((v, i) => i === 0 || v < seq[i - 1]).length >= 3, '頂刺至少扣血3次至死（獨立冷卻0.75秒、不吃一般無敵）');
+}
+{
+  const g = fresh(); const pl = g.players[0]; pl.hp = 8; pl.y = 200;
+  const p = placeOn(g, 'normal');
+  for (let t = 0; t < 30 && pl.standing == null; t++) Engine.step(g, [{}]);
+  const hp1 = pl.hp;
+  pl.standing = null; pl.y = p.y - CFG.player.h - 20; pl.vy = 2; // 再次落回同一平台
+  for (let t = 0; t < 30 && pl.standing == null; t++) Engine.step(g, [{}]);
+  ok(hp1 === 9 && pl.hp === 9, '同一平台只回血一次（反覆落回不回血）hp=' + hp1 + '->' + pl.hp);
+}
+// 19. AI個性系統（2026-12-25：改聰明/不一直被刺/每個不同思想/不都走同一邊）+ 平台寬度+25%
+{
+  ok(AI.PERSONALITIES.length === 9 && new Set(AI.PERSONALITIES.map(x => x.name)).size === 9,
+    'AI 9種個性：' + AI.PERSONALITIES.map(x => x.name).join('/'));
+  ok(AI.personalityOf(4).side === -1 && AI.personalityOf(5).side === 1, '左派/右派左右偏好分散');
+  // 10人同場（9 AI個性）20場：出口左右分布 + 存活差異 + 不卡
+  let sideL = 0, sideR = 0; const med = {};
+  for (let seed = 1; seed <= 20; seed++) {
+    const g = Engine.createGame({ seed: seed * 31337, difficulty: 'normal',
+      players: Array.from({ length: 10 }, (_, i) => ({ name: 'AI' + i, ai: true })) });
+    let last = g.players.map(p => p.standing);
+    for (let t = 0; t < 60 * 90 && !g.over; t++) {
+      Engine.step(g, g.players.map(p => AI.aiInput(g, p)));
+      g.players.forEach((p, i) => { if (last[i] != null && p.standing == null && p.alive) { if (p.vx < 0) sideL++; else if (p.vx > 0) sideR++; } last[i] = p.standing; });
+      g.events.splice(0);
+    }
+    g.players.forEach((p, i) => { const n = AI.personalityOf(i).name; (med[n] = med[n] || []).push(p.bestFloor); });
+  }
+  const ratio = sideL / Math.max(1, sideL + sideR);
+  ok(ratio > 0.35 && ratio < 0.65, 'AI離開方向左右分布 L' + sideL + '/R' + sideR + '（不全擠同一邊）');
+  const medians = Object.values(med).map(a => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)]);
+  ok(Math.max(...medians) > Math.min(...medians), '各AI個性存活樓層中位數有差異 ' + medians.join('/'));
+  // 平台寬度+25%：三難度生成寬度落在新範圍、每層一個階梯
+  let wOk = true;
+  for (const d of ['easy', 'normal', 'hard']) {
+    const m = Engine.generateMap(424242, 60, { difficulty: d });
+    const D = CFG.difficulties[d];
+    if (!m.rows.slice(1).every(r => r.platforms.length === 1 && r.safe.w >= D.wMin && r.safe.w <= D.wMax)) wOk = false;
+  }
+  ok(wOk, '平台寬度+25%（簡單78-100/普通70-93/困難63-85）且每層一個階梯');
 }
 console.log(`\nengine.test: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

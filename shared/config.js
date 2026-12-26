@@ -20,12 +20,12 @@
       flipRestoreTicks: 75,   // 旋轉地板翻完後恢復 tick（10人共用：後到玩家仍有路線）
     },
     hp: { normalHeal: 1, spikeDamage: 5, ceilingDamage: 5 },
-    platform: { h: 10, minW: 52, maxW: 80, gapMin: 44, gapMax: 62 },
+    platform: { h: 10, minW: 65, maxW: 100, gapMin: 44, gapMax: 62 }, // 寬度2026-12-25使用者要求加長約1/4（+25%）
     // 原版三難度（簡單/普通/困難）：改變地板出現模式與捲速；樓層越深捲速漸增（公開研究校準，精確值待原版實測）
     difficulties: {
-      easy:   { id:'easy',   name:'簡單', baseRise:1.45, risePerFloor:0.004, maxRise:2.30, wMin:62, wMax:80, gap:[42,54], weights:{normal:70,spike:4,spring:6,convL:7,convR:7,flip:4} },
-      normal: { id:'normal', name:'普通', baseRise:1.85, risePerFloor:0.005, maxRise:2.90, wMin:56, wMax:74, gap:[46,60], weights:{normal:62,spike:6,spring:7,convL:9,convR:9,flip:5} },
-      hard:   { id:'hard',   name:'困難', baseRise:2.35, risePerFloor:0.006, maxRise:3.50, wMin:50, wMax:68, gap:[48,64], weights:{normal:54,spike:9,spring:8,convL:10,convR:10,flip:7} },
+      easy:   { id:'easy',   name:'簡單', baseRise:1.45, risePerFloor:0.004, maxRise:2.30, wMin:78, wMax:100, gap:[42,54], weights:{normal:70,spike:4,spring:6,convL:7,convR:7,flip:4} },
+      normal: { id:'normal', name:'普通', baseRise:1.85, risePerFloor:0.005, maxRise:2.90, wMin:70, wMax:93, gap:[46,60], weights:{normal:62,spike:6,spring:7,convL:9,convR:9,flip:5} },
+      hard:   { id:'hard',   name:'困難', baseRise:2.35, risePerFloor:0.006, maxRise:3.50, wMin:63, wMax:85, gap:[48,64], weights:{normal:54,spike:9,spring:8,convL:10,convR:10,flip:7} },
     },
     defaultDifficulty: 'normal',
     // 開局捲速漸進（2026-12-25 使用者回報：一開始下降太快、起始平台來不及逃走）。

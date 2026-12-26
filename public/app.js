@@ -187,45 +187,7 @@ function predStep(dtMs) {
 }
 const TICK_MS = 1000 / CFG.tickHz;
 
-function aiInput(game, pl) {
-  const cx = pl.x + CFG.player.w / 2;
-  const standing = game.platforms.find(p => p.id === pl.standing);
-  if (standing && standing.type !== 'spike') {
-    // 站穩：找下一層非刺平台，承諾一個方向走出邊緣往下
-    let below = null, bd = 1e9;
-    for (const p of game.platforms) if (p.y > standing.y + 10 && p.type !== 'spike' && p.y - standing.y < bd) { bd = p.y - standing.y; below = p; }
-    if (!below) return { left: false, right: false };
-    if (pl._aiPlat !== standing.id) {
-      pl._aiPlat = standing.id;
-      const bx = below.x + below.w / 2;
-      pl._aiDir = Math.abs(bx - cx) < 20
-        ? (cx - standing.x < standing.x + standing.w - cx ? -1 : 1)
-        : (bx < cx ? -1 : 1);
-    }
-    // 接近邊緣時放慢，避免全速衝出後落點過衝
-    const edgeDist = pl._aiDir < 0 ? cx - standing.x : standing.x + standing.w - cx;
-    if (edgeDist < 34 && Math.abs(pl.vx) > 1.3) return { left: false, right: false };
-    return { left: pl._aiDir < 0, right: pl._aiDir > 0 };
-  }
-  // 下墜中：預測落點，選最容易落上的非刺平台並修正水平位置
-  let target = null, bestScore = 1e9;
-  for (const p of game.platforms) {
-    const dy = p.y - (pl.y + CFG.player.h);
-    if (dy < 8) continue; // 排除剛離開的平台，避免回頭
-    const t = Math.max(1, (-pl.vy + Math.sqrt(pl.vy * pl.vy + 2 * CFG.physics.gravity * Math.max(0, dy))) / CFG.physics.gravity);
-    const predCx = cx + pl.vx * t;
-    const miss = Math.max(0, Math.abs(predCx - (p.x + p.w / 2)) - p.w / 2);
-    const score = miss * 3 + dy * 0.15 + (p.type === 'spike' ? 600 : 0);
-    if (score < bestScore) { bestScore = score; target = p; }
-  }
-  if (!target) return { left: false, right: false };
-  const tcx = target.x + target.w / 2;
-  // 依落下剩餘時間決定目標水平速度，確保落點對準平台中心
-  const dyT = Math.max(0, target.y - (pl.y + CFG.player.h));
-  const tLand = Math.max(4, (-pl.vy + Math.sqrt(pl.vy * pl.vy + 2 * CFG.physics.gravity * dyT)) / CFG.physics.gravity);
-  const wantVx = Math.max(-CFG.physics.maxMove, Math.min(CFG.physics.maxMove, (tcx - cx) / tLand));
-  return { left: pl.vx > wantVx + 0.3, right: pl.vx < wantVx - 0.3 };
-}
+const aiInput = (game, pl) => DHAI.aiInput(game, pl); // AI個性系統 shared/ai.js（9種思想）
 
 function selectedDifficulty(){ const el=$('diffSel'); return CFG.sanitizeDifficulty(el?el.value:'normal'); }
 function disabledTypes(){ const out=[]; if($('togConv')&&!$('togConv').checked)out.push('convL','convR'); if($('togSpring')&&!$('togSpring').checked)out.push('spring'); if($('togFlip')&&!$('togFlip').checked)out.push('flip'); return out; }
@@ -237,7 +199,7 @@ function startLocal() {
   // AI 隨機不同造型（不與玩家重複，彼此也不重複；不夠才重用）
   const pool = CFG.styles.map(s => s.id).filter(id => id !== myChar)
     .sort(() => Math.random() - 0.5);
-  for (let i = 0; i < aiCount; i++) players.push({ name: 'AI' + (i + 1), char: pool[i % pool.length], ai: true });
+  for (let i = 0; i < aiCount; i++) players.push({ name: 'AI' + (i + 1) + '・' + DHAI.personalityOf(i + 1).name, char: pool[i % pool.length], ai: true });
   const seedParam = new URLSearchParams(location.search).get('seed');
   const seedOpt = seedParam != null && seedParam !== '' && isFinite(+seedParam) ? { seed: (+seedParam) >>> 0 } : {};
   localGame = Engine.createGame(Object.assign(seedOpt, { players, difficulty: selectedDifficulty(), disabledTypes: disabledTypes(), maxFloor: $('modeSel').value === 'hundred' ? 100 : 0 }));
